@@ -11,6 +11,11 @@ import type {
   AgentTurnRequest,
 } from "../ports/agentGateway";
 import type {
+  CheckpointPort,
+  RestoreOutcome,
+  RestorePreview,
+} from "../ports/checkpointPort";
+import type {
   PersistedTranscript,
   TranscriptMeta,
   TranscriptStore,
@@ -82,6 +87,9 @@ class FakeAgentGateway implements AgentGateway {
     this.permissionResponses.push({ requestId, optionId });
   }
 
+  async respondLink() {}
+  async cancelSubagent() {}
+  async rewindSession() {}
   async endSession(): Promise<void> {}
   warms = 0;
   async warmSession(): Promise<void> {
@@ -142,7 +150,26 @@ class FakeTranscriptStore implements TranscriptStore {
   }
 }
 
-function setup(script: AgentTurnEvent[] = []) {
+/** Snapshots that finish when the test says so, or at once. */
+class FakeCheckpoints implements CheckpointPort {
+  taken: string[] = [];
+  wait: Promise<void> = Promise.resolve();
+  fails = false;
+  async create(projectPath: string): Promise<string | null> {
+    this.taken.push(projectPath);
+    await this.wait;
+    if (this.fails) throw new Error("Taking a checkpoint takes too long.");
+    return `cp${this.taken.length}`;
+  }
+  async preview(): Promise<RestorePreview> {
+    return { snapshot: "", write: [], delete: [], kept: [] };
+  }
+  async restore(): Promise<RestoreOutcome> {
+    return { undo: "", written: 0, deleted: 0 };
+  }
+}
+
+function setup(script: AgentTurnEvent[] = [], checkpoints?: CheckpointPort) {
   const store = new Store();
   store.dispatch({
     type: "tab/opened",
@@ -172,6 +199,7 @@ function setup(script: AgentTurnEvent[] = []) {
     () => `s${++counter}`,
     undefined,
     new ListSubagents(store, agentCatalog),
+    checkpoints,
   );
   return { store, gateway, workspace, transcripts, notifications, agentCatalog, useCase };
 }
@@ -221,6 +249,156 @@ const tabOf = (store: Store) => store.getState().tabs[0];
 
 /** Let fire-and-forget follow-up work (startNewChat, its `.then`) settle. */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("the way back to before a prompt", () => {
+  const COMPLETED: AgentTurnEvent = { kind: "completed", isError: false };
+  const session = (id: string): AgentTurnEvent => ({
+    kind: "session",
+    providerSessionId: id,
+  });
+  const cursor = (cursorId: string, rewindable = true): AgentTurnEvent => ({
+    kind: "cursor",
+    cursorId,
+    rewindable,
+  });
+  const turnOf = (store: Store, text: string) =>
+    tabOf(store).messages.find((m) => m.text === text)?.turn;
+
+  it("snapshots the files before the agent is asked anything", async () => {
+    const checkpoints = new FakeCheckpoints();
+    let release = () => {};
+    checkpoints.wait = new Promise((resolve) => {
+      release = resolve;
+    });
+    const { store, gateway, useCase } = setup([COMPLETED], checkpoints);
+
+    const sent = useCase.execute("t1", "Hello");
+    await flush();
+    expect(checkpoints.taken).toEqual(["/work/alpha"]);
+    expect(tabOf(store).busy).toBe(true);
+    expect(gateway.requests).toEqual([]);
+
+    release();
+    await sent;
+    expect(gateway.requests).toHaveLength(1);
+    expect(turnOf(store, "Hello")?.checkpoint).toBe("cp1");
+  });
+
+  it("sends the prompt all the same when no snapshot can be taken", async () => {
+    const checkpoints = new FakeCheckpoints();
+    checkpoints.fails = true;
+    const { store, gateway, useCase } = setup([COMPLETED], checkpoints);
+    await useCase.execute("t1", "Hello");
+
+    expect(gateway.requests).toHaveLength(1);
+    expect(turnOf(store, "Hello")?.checkpoint).toBeUndefined();
+    expect(tabOf(store).messages.some((m) => m.role === "error")).toBe(false);
+  });
+
+  it("does not start a turn that was stopped during the snapshot", async () => {
+    const checkpoints = new FakeCheckpoints();
+    let release = () => {};
+    checkpoints.wait = new Promise((resolve) => {
+      release = resolve;
+    });
+    const { store, gateway, useCase } = setup([COMPLETED], checkpoints);
+
+    const sent = useCase.execute("t1", "Hello");
+    await flush();
+    await new CancelTurn(store, gateway).execute("t1");
+    release();
+    await sent;
+
+    expect(gateway.requests).toEqual([]);
+    expect(tabOf(store).busy).toBe(false);
+  });
+
+  it("starts only the newer prompt when one was stopped and another sent", async () => {
+    const checkpoints = new FakeCheckpoints();
+    let release = () => {};
+    checkpoints.wait = new Promise((resolve) => {
+      release = resolve;
+    });
+    const { store, gateway, useCase } = setup([COMPLETED], checkpoints);
+
+    const first = useCase.execute("t1", "first");
+    await flush();
+    await new CancelTurn(store, gateway).execute("t1");
+    const second = useCase.execute("t1", "second");
+    await flush();
+    release();
+    await Promise.all([first, second]);
+
+    expect(gateway.requests.map((r) => r.prompt)).toEqual(["second"]);
+  });
+
+  it("ties the agent's cursor to the prompt it stands before", async () => {
+    // A turn can take in further messages, each with a cursor of its
+    // own. Going back to this prompt means to before all of them.
+    const { store, useCase } = setup([
+      session("s1"),
+      cursor("before-hello"),
+      cursor("later"),
+      COMPLETED,
+    ]);
+    await useCase.execute("t1", "Hello");
+
+    expect(turnOf(store, "Hello")?.cursor).toEqual({
+      id: "before-hello",
+      sessionId: "s1",
+    });
+  });
+
+  it("drops a cursor the agent takes back", async () => {
+    const { store, gateway, useCase } = setup([session("s1"), cursor("c1"), COMPLETED]);
+    await useCase.execute("t1", "Hello");
+    gateway.script = [cursor("c1", false), COMPLETED];
+    await useCase.execute("t1", "Again");
+
+    expect(turnOf(store, "Hello")?.cursor).toBeUndefined();
+  });
+});
+
+describe("what a turn cost", () => {
+  const spent = (amount: number): AgentTurnEvent[] => [
+    { kind: "usage", used: 10, size: 100, cost: { amount, currency: "USD" } },
+    { kind: "completed", isError: false },
+  ];
+  const costs = (store: Store) =>
+    tabOf(store)
+      .messages.filter((m) => m.role === "user")
+      .map((m) => m.turn?.cost?.amount);
+
+  it("is what the session's running total grew by", async () => {
+    const { store, gateway, useCase } = setup(spent(0.25));
+    await useCase.execute("t1", "one");
+    gateway.script = spent(1);
+    await useCase.execute("t1", "two");
+
+    expect(costs(store)).toEqual([0.25, 0.75]);
+    expect(tabOf(store).cost).toEqual({ amount: 1, currency: "USD" });
+  });
+
+  it("stays unsaid when the first total may cover earlier turns", async () => {
+    const { store, gateway, useCase } = setup([{ kind: "completed", isError: false }]);
+    await useCase.execute("t1", "one"); // the agent said nothing of this one
+    gateway.script = spent(5);
+    await useCase.execute("t1", "two");
+    gateway.script = spent(5.5);
+    await useCase.execute("t1", "three");
+
+    expect(costs(store)).toEqual([undefined, undefined, 0.5]);
+  });
+
+  it("stays unsaid when the agent started counting again", async () => {
+    const { store, gateway, useCase } = setup(spent(2));
+    await useCase.execute("t1", "one");
+    gateway.script = spent(0.1);
+    await useCase.execute("t1", "two");
+
+    expect(costs(store)).toEqual([2, undefined]);
+  });
+});
 
 describe("a plan approval parks the turn", () => {
   it("leaves the tab idle so the user can answer in words", async () => {

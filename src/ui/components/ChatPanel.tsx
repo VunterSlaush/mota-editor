@@ -7,6 +7,7 @@ import {
   paletteCommands,
 } from "../../core/entities/command";
 import { type CommandSequence, withSequences } from "../../core/entities/commandSequence";
+import type { ChatMessage } from "../../core/entities/message";
 import type { ModelCatalog } from "../../core/entities/modelCatalog";
 import type { ProviderId } from "../../core/entities/provider";
 import { providerById } from "../../core/entities/provider";
@@ -17,6 +18,7 @@ import {
   countFileChangingTools,
 } from "../../core/entities/tool";
 import type { RemovalCheck } from "../../core/entities/worktree";
+import type { RestorePreview } from "../../core/ports/checkpointPort";
 import type { WorktreeAddMode, WorktreeRemoveMode } from "../../core/ports/gitPort";
 import type { ShellSize } from "../../core/ports/shellPort";
 import type { TabState } from "../../core/state/appState";
@@ -24,6 +26,11 @@ import type { FreshSessionSpec } from "../../core/usecases/executePlanInFreshSes
 import type { GitActionResult } from "../../core/usecases/gitActions";
 import type { HistoryItem, HistoryListing } from "../../core/usecases/history";
 import type { GitChanges } from "../../core/usecases/loadGitChanges";
+import {
+  conversationRewind,
+  isRunning,
+  type RewindScope,
+} from "../../core/usecases/rewind";
 import type { OpenShellRequest, OpenShellResult } from "../../core/usecases/shells";
 import type { WorktreeItem } from "../../core/usecases/worktrees";
 import type { FileActions } from "../fileActions";
@@ -46,6 +53,8 @@ import { MessageList } from "./MessageList";
 import { PendingSpecBar } from "./PendingSpecBar";
 import { PlanBar, PlanModal, PlanSidePanel } from "./PlanPanel";
 import { ProviderPicker } from "./ProviderPicker";
+import { RewindDialog } from "./RewindDialog";
+import { RunsPanel } from "./RunsPanel";
 import { SubtaskPicker } from "./SubtaskPicker";
 import { SubtasksPanel } from "./SubtasksPanel";
 import { TerminalPanel } from "./TerminalPanel";
@@ -77,6 +86,23 @@ export interface ShellsView {
    *  to before one is open). */
   readonly suggestLine: (prefix: string) => string;
 }
+
+/** Going back, bundled like the terminals above. Stable identity: the
+ *  dialog loads its preview from an effect. */
+export interface RewindView {
+  readonly preview: (checkpoint: string) => Promise<RestorePreview>;
+  readonly toPrompt: (
+    messageId: string,
+    scope: RewindScope,
+    snapshot?: string,
+  ) => Promise<string | null>;
+  readonly filesTo: (checkpoint: string, snapshot: string) => Promise<string | null>;
+}
+
+/** What the rewind dialog is open about. */
+type RewindTarget =
+  | { readonly kind: "prompt"; readonly message: ChatMessage }
+  | { readonly kind: "undo"; readonly checkpoint: string };
 
 /** A burst of agent edits should cost one `git status`, not twenty. */
 const GIT_RELOAD_DEBOUNCE_MS = 400;
@@ -172,6 +198,9 @@ interface Props {
   onToggleVerbose: (verbose: boolean) => void;
   onRespondPermission: (requestId: string, optionId: string) => void;
   onAnswerQuestion: (requestId: string, answers: Record<string, string>) => void;
+  onRespondLink: (requestId: string, action: "accept" | "decline") => void;
+  rewind: RewindView;
+  onStopSubagent: (tabId: string, sessionId: string) => void;
   /** Hand a plan card's plan to a fresh session. Stable identity. */
   onExecutePlanInFreshSession: (spec: FreshSessionSpec) => void;
   onRetry: () => void;
@@ -279,6 +308,9 @@ export function ChatPanel({
   onToggleVerbose,
   onRespondPermission,
   onAnswerQuestion,
+  onRespondLink,
+  rewind,
+  onStopSubagent,
   onExecutePlanInFreshSession,
   onRetry,
   onSignIn,
@@ -338,6 +370,7 @@ export function ChatPanel({
   const [subtaskPicker, setSubtaskPicker] = useState<"new" | "edit" | null>(null);
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
+  const [rewindTarget, setRewindTarget] = useState<RewindTarget | null>(null);
 
   const currentBranch = changes?.branches.find((b) => b.current)?.name;
 
@@ -373,7 +406,16 @@ export function ChatPanel({
       ? "changes"
       : sidebarView;
 
-  // Reaches memoized transcript rows — must not be a fresh arrow per render.
+  // These reach memoized transcript rows — never a fresh arrow per render.
+  const rewindTo = useCallback(
+    (message: ChatMessage) => setRewindTarget({ kind: "prompt", message }),
+    [],
+  );
+  const undoRestore = useCallback(
+    (checkpoint: string) => setRewindTarget({ kind: "undo", checkpoint }),
+    [],
+  );
+  const closeRewind = useCallback(() => setRewindTarget(null), []);
   const showPlan = useCallback(() => onSelectRightPanel("plan"), [onSelectRightPanel]);
   const closeRightPanel = useCallback(
     () => onSelectRightPanel(null),
@@ -706,6 +748,14 @@ export function ChatPanel({
                   onEditScope={() => setSubtaskPicker("edit")}
                 />
               )}
+              {shownSidebarView === "runs" && (
+                <RunsPanel
+                  tabs={tabs}
+                  currentTabId={tab.project.id}
+                  onActivate={onActivateTab}
+                  onStopSubagent={onStopSubagent}
+                />
+              )}
               {shownSidebarView === "history" && (
                 <HistoryPanel
                   sessions={history.sessions}
@@ -761,6 +811,9 @@ export function ChatPanel({
             verbose={tab.project.verbose}
             onRespondPermission={onRespondPermission}
             onAnswerQuestion={onAnswerQuestion}
+            onRespondLink={onRespondLink}
+            onRewind={isRunning(tab) ? undefined : rewindTo}
+            onUndoRestore={isRunning(tab) ? undefined : undoRestore}
             onShowPlan={showPlan}
             provider={tab.project.provider}
             permission={tab.project.permission}
@@ -805,6 +858,7 @@ export function ChatPanel({
             defaultModel={defaultModel}
             defaultEffort={defaultEffort}
             usage={tab.usage}
+            cost={tab.cost}
             autoCompactThreshold={autoCompactThreshold}
             onSend={onSend}
             onCancel={onCancel}
@@ -885,6 +939,36 @@ export function ChatPanel({
               : { kind: "agent", edits: diffTarget.edits }
           }
           onClose={() => setDiffTarget(null)}
+        />
+      )}
+      {rewindTarget && (
+        <RewindDialog
+          title={
+            rewindTarget.kind === "prompt"
+              ? "Rewind to before this message"
+              : "Undo the restore"
+          }
+          checkpoint={
+            rewindTarget.kind === "prompt"
+              ? rewindTarget.message.turn?.checkpoint
+              : rewindTarget.checkpoint
+          }
+          conversation={
+            rewindTarget.kind === "prompt"
+              ? conversationRewind(tab, rewindTarget.message)
+              : "none"
+          }
+          loadPreview={rewind.preview}
+          onConfirm={async (scope, snapshot) => {
+            const problem =
+              rewindTarget.kind === "prompt"
+                ? await rewind.toPrompt(rewindTarget.message.id, scope, snapshot)
+                : await rewind.filesTo(rewindTarget.checkpoint, snapshot ?? "");
+            // Even after a problem: a restore can stop partway.
+            setChangesRefreshKey((k) => k + 1);
+            return problem;
+          }}
+          onClose={closeRewind}
         />
       )}
       {branchPickerOpen && changes && (

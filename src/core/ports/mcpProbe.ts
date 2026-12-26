@@ -1,4 +1,4 @@
-import type { McpServerSpec } from "../entities/mcpServer";
+import type { StdioServerSpec } from "../entities/mcpServer";
 
 /** What a server's tools cost to carry on every request. */
 export interface ToolInventory {
@@ -23,8 +23,10 @@ export interface McpProbeResult {
  *
  * Scope: this covers the servers MOTA launches. The agent also loads
  * servers from its own CLI config, invisible to us — so a total from
- * here is a floor on the real prefix, not the whole of it.
+ * here is a floor on the real prefix, not the whole of it. And only the
+ * ones it launches: a remote server's tools depend on who is signed in,
+ * and that sign-in is the agent's, not ours.
  */
 export interface McpProbe {
-  probe(server: McpServerSpec): Promise<McpProbeResult>;
+  probe(server: StdioServerSpec): Promise<McpProbeResult>;
 }

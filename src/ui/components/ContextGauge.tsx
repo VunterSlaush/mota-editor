@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { type Cost, formatCost } from "../../core/entities/cost";
 import { formatTokens } from "../../core/entities/tokens";
 import type { TabState } from "../../core/state/appState";
 
@@ -7,6 +8,8 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 interface Props {
   usage: TabState["usage"];
+  /** What the session has cost so far, when the agent says. */
+  cost?: Cost;
   /** Fraction at which the app auto-compacts (colors the ring). */
   threshold: number;
 }
@@ -23,7 +26,7 @@ interface Props {
  * worse than no gauge: the user reads a percentage that quietly changes
  * meaning later.
  */
-export function ContextGauge({ usage, threshold }: Props) {
+export function ContextGauge({ usage, cost, threshold }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -118,11 +121,12 @@ export function ContextGauge({ usage, threshold }: Props) {
               label={`Auto-compacts at ${Math.round(threshold * 100)}%`}
               value={`${formatTokens(untilCompact)} away`}
             />
+            {cost && <Row label="Cost at list price" value={formatCost(cost)} />}
           </dl>
           {usage.estimated && (
             <p className="context-gauge__note">
-              Estimated — this agent reports no usage, so Mota counts the conversation
-              itself.
+              Estimated — the agent has not reported this itself, so Mota worked it out
+              from the conversation.
             </p>
           )}
         </div>

@@ -11,16 +11,24 @@ import {
 import type { CommandInfo } from "../entities/command";
 import type { CommandConfig } from "../entities/commandConfig";
 import type { CommandSequence } from "../entities/commandSequence";
+import type { Cost } from "../entities/cost";
 import type { ExtensionDescriptor, ExtensionStatus } from "../entities/extension";
 import type { GitActionResult, GitVerb } from "../entities/gitAction";
 import type { McpServerConfig } from "../entities/mcpServer";
 import type {
   ChatMessage,
+  LinkOutcome,
   MessageRole,
   ToolCallContent,
   ToolLocation,
+  TurnMeta,
 } from "../entities/message";
-import { mergeToolCall, pendingApproval, pendingQuestion } from "../entities/message";
+import {
+  mergeToolCall,
+  pendingApproval,
+  pendingLink,
+  pendingQuestion,
+} from "../entities/message";
 import type { ModelCatalog } from "../entities/modelCatalog";
 import type { PlanEntry } from "../entities/plan";
 import type { Project, ProjectDefaults } from "../entities/project";
@@ -33,6 +41,8 @@ import {
 } from "../entities/provider";
 import type { ShellSession } from "../entities/shellSession";
 import { shellAfterClosing } from "../entities/shellSession";
+import type { SubagentPatch, SubagentRun } from "../entities/subagentRun";
+import { withSubagentActivity, withSubagentPatch } from "../entities/subagentRun";
 import type { BoundaryPreset, SubtaskScope } from "../entities/subtask";
 import type { TabColorId } from "../entities/tabColor";
 import { tabIsWorking } from "../entities/tabStatus";
@@ -111,6 +121,11 @@ export interface TabState {
     readonly estimated?: boolean;
     readonly provisional?: boolean;
   };
+  /** What the agent says this session has cost so far. Its own running
+   *  total, kept as reported; absent for agents that report none. */
+  readonly cost?: Cost;
+  /** Sessions this tab's agent delegated work to, oldest first. */
+  readonly subagents?: readonly SubagentRun[];
   /**
    * A model/effort change the user made mid-conversation, held back
    * rather than applied.
@@ -325,7 +340,12 @@ export type Action =
       used: number;
       size: number;
       estimated?: boolean;
+      /** Absent when the agent did not mention it this time. */
+      cost?: Cost;
     }
+  /** `at` is the caller's clock — the reducer stays pure. */
+  | { type: "subagent/updated"; tabId: string; patch: SubagentPatch; at: number }
+  | { type: "subagent/active"; tabId: string; sessionId: string; detail: string }
   | { type: "tab/sessionStageChanged"; tabId: string; stage: string | undefined }
   | { type: "tab/branchUpdated"; tabId: string; branch: string | undefined }
   | { type: "git/started"; tabId: string; verb: GitVerb }
@@ -359,8 +379,27 @@ export type Action =
         readonly tokens?: number;
         readonly tokensEstimated?: boolean;
         readonly stopReason?: string;
+        readonly cost?: Cost;
       };
     }
+  /** The project's files were snapshotted just before this prompt. */
+  | {
+      type: "chat/checkpointRecorded";
+      tabId: string;
+      messageId: string;
+      checkpoint: string;
+    }
+  /** The agent gave the point just before this prompt a name. */
+  | {
+      type: "chat/cursorRecorded";
+      tabId: string;
+      messageId: string;
+      cursor: { readonly id: string; readonly sessionId: string };
+    }
+  /** The agent took the name back: it cannot return there any more. */
+  | { type: "chat/cursorWithdrawn"; tabId: string; cursorId: string }
+  /** The conversation from this message on is gone, the message too. */
+  | { type: "chat/rewound"; tabId: string; messageId: string }
   | {
       type: "chat/transcriptLoaded";
       tabId: string;
@@ -382,6 +421,13 @@ export type Action =
       /** Empty means the user skipped rather than answered. */
       answers: Readonly<Record<string, string>>;
     }
+  | {
+      type: "chat/linkAnswered";
+      tabId: string;
+      requestId: string;
+      outcome: Exclude<LinkOutcome, "completed">;
+    }
+  | { type: "chat/linkCompleted"; tabId: string; elicitationId: string }
   /** `at` is the caller's clock — the reducer stays pure. */
   | { type: "chat/busyChanged"; tabId: string; busy: boolean; at?: number }
   | {
@@ -737,6 +783,25 @@ export function reduce(state: AppState, action: Action): AppState {
             ? { provisional: true }
             : {}),
         },
+        // Mentioned on some updates and not others, so silence keeps
+        // the last figure rather than wiping it.
+        ...(action.cost ? { cost: action.cost } : {}),
+      }));
+
+    case "subagent/updated":
+      return mapTab(state, action.tabId, (tab) => ({
+        ...tab,
+        subagents: withSubagentPatch(tab.subagents ?? [], action.patch, action.at),
+      }));
+
+    case "subagent/active":
+      return mapTab(state, action.tabId, (tab) => ({
+        ...tab,
+        subagents: withSubagentActivity(
+          tab.subagents ?? [],
+          action.sessionId,
+          action.detail,
+        ),
       }));
 
     case "chat/sessionReset":
@@ -750,6 +815,8 @@ export function reduce(state: AppState, action: Action): AppState {
         return {
           ...applied,
           usage: undefined,
+          cost: undefined,
+          subagents: undefined,
           agentCommands: [],
           project: { ...applied.project, providerSessions: sessions },
         };
@@ -842,10 +909,47 @@ export function reduce(state: AppState, action: Action): AppState {
         ),
       }));
 
+    case "chat/checkpointRecorded":
+      return mapTurn(state, action.tabId, action.messageId, (turn) => ({
+        ...turn,
+        checkpoint: action.checkpoint,
+      }));
+
+    case "chat/cursorRecorded":
+      return mapTurn(state, action.tabId, action.messageId, (turn) => ({
+        ...turn,
+        cursor: action.cursor,
+      }));
+
+    case "chat/cursorWithdrawn":
+      return mapTab(state, action.tabId, (tab) => ({
+        ...tab,
+        messages: tab.messages.map((m) => {
+          if (m.turn?.cursor?.id !== action.cursorId) return m;
+          const { cursor: _, ...turn } = m.turn;
+          return { ...m, turn };
+        }),
+      }));
+
+    case "chat/rewound":
+      return mapTab(state, action.tabId, (tab) => {
+        const from = tab.messages.findIndex((m) => m.id === action.messageId);
+        if (from === -1) return tab;
+        const { contextFullPercent: _, ...rest } = tab;
+        return {
+          ...rest,
+          messages: tab.messages.slice(0, from),
+          usage: usageWithout(tab.usage, tab.messages.slice(from)),
+        };
+      });
+
     case "chat/transcriptLoaded":
       return mapTab(state, action.tabId, (tab) => ({
         ...tab,
-        messages: action.messages,
+        // Another conversation: its spending and its helpers are its own.
+        cost: undefined,
+        subagents: undefined,
+        messages: action.messages.map(withDeadLink),
         historySessionId: action.sessionId,
         restoredHistorySessionId: undefined,
         plan: action.plan ?? [],
@@ -915,6 +1019,32 @@ export function reduce(state: AppState, action: Action): AppState {
         ),
       }));
     }
+
+    case "chat/linkAnswered": {
+      const target = pendingLink(
+        tabById(state, action.tabId)?.messages ?? [],
+        action.requestId,
+      );
+      if (!target) return state;
+      return mapTab(state, action.tabId, (tab) => ({
+        ...tab,
+        messages: tab.messages.map((m) =>
+          m.id === target.id && m.link
+            ? { ...m, link: { ...m.link, outcome: action.outcome } }
+            : m,
+        ),
+      }));
+    }
+
+    case "chat/linkCompleted":
+      return mapTab(state, action.tabId, (tab) => ({
+        ...tab,
+        messages: tab.messages.map((m) =>
+          m.link && m.link.elicitationId === action.elicitationId
+            ? { ...m, link: { ...m.link, outcome: "completed" } }
+            : m,
+        ),
+      }));
 
     case "chat/approvalsCancelled":
       // Questions are released by the same event: the turn ending strands
@@ -1065,6 +1195,42 @@ function appendDelta(
   const last = messages[messages.length - 1];
   if (!last || last.role !== role) return messages;
   return [...messages.slice(0, -1), { ...last, text: last.text + text }];
+}
+
+/** A link still open when a transcript was saved: whoever was waiting
+ *  for it is long gone, so it must not come back as something to do. */
+function withDeadLink(message: ChatMessage): ChatMessage {
+  if (!message.link || message.link.outcome !== undefined) return message;
+  return { ...message, link: { ...message.link, outcome: "withdrawn" } };
+}
+
+/** Change one prompt's turn details; a no-op when it has none. */
+function mapTurn(
+  state: AppState,
+  tabId: string,
+  messageId: string,
+  update: (turn: TurnMeta) => TurnMeta,
+): AppState {
+  return mapTab(state, tabId, (tab) => ({
+    ...tab,
+    messages: tab.messages.map((m) =>
+      m.id === messageId && m.turn ? { ...m, turn: update(m.turn) } : m,
+    ),
+  }));
+}
+
+/**
+ * Roughly how full the context is once these messages are gone. Only
+ * roughly: a turn's figure is a difference between two reports, so the
+ * gauge says it is an estimate until the agent's next one.
+ */
+function usageWithout(
+  usage: TabState["usage"],
+  dropped: readonly ChatMessage[],
+): TabState["usage"] {
+  if (!usage) return undefined;
+  const freed = dropped.reduce((sum, m) => sum + (m.turn?.tokens ?? 0), 0);
+  return { used: Math.max(0, usage.used - freed), size: usage.size, estimated: true };
 }
 
 /** The list without its first `value` — the rest, duplicates included. */

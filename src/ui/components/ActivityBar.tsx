@@ -12,6 +12,7 @@ import {
   Kanban,
   Lightning,
   ListChecks,
+  Pulse,
   PuzzlePiece,
   Rocket,
   TreeStructure,
@@ -25,6 +26,7 @@ export type SidebarView =
   | "history"
   | "worktrees"
   | "subtasks"
+  | "runs"
   | `ext:${string}`;
 
 /** The sidebar-view id an extension panel occupies. */
@@ -48,6 +50,7 @@ const ITEMS: readonly { view: SidebarView; Icon: Icon; title: string }[] = [
   { view: "history", Icon: ClockCounterClockwise, title: "Session history" },
   { view: "worktrees", Icon: GitFork, title: "Worktrees" },
   { view: "subtasks", Icon: TreeStructure, title: "Subtasks" },
+  { view: "runs", Icon: Pulse, title: "Agent runs" },
 ];
 
 /** Every builtin view, for the tabs that offer all of them. */

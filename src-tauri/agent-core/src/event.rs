@@ -21,7 +21,34 @@ pub enum AgentEvent {
     /// The agent's current plan, replaced wholesale on every update (ACP).
     PlanUpdated { entries: Vec<PlanEntry> },
     /// Context-window usage of the tab's session (ACP `usage_update`).
-    UsageUpdated { used: u64, size: u64 },
+    /// `cost` is the session's running total as the agent reports it.
+    /// Claude sends it only on a turn's last update, so an absent cost
+    /// means "not said this time", never "zero".
+    UsageUpdated { used: u64, size: u64, cost: Option<Cost> },
+    /// The agent named a point in the conversation (ACP `cursor_update`).
+    /// `rewindable` is true only for a point just before a user message
+    /// that `session/rewind` currently accepts; false takes that back.
+    CursorUpdated { cursor_id: String, rewindable: bool },
+    /// The agent dropped the conversation from this cursor on — because
+    /// the app asked, or on its own (ACP `session_rewound`).
+    SessionRewound { cursor_id: String },
+    /// A child session the agent delegated work to was announced or
+    /// changed (ACP `subagent_update`). Only what the agent sent is
+    /// present; an empty string clears the stored value.
+    SubagentUpdated {
+        session_id: String,
+        title: Option<String>,
+        description: Option<String>,
+        /// running|requires_action|idle|stopped|unknown.
+        state: Option<String>,
+        /// What went wrong, when the child did not simply finish.
+        problem: Option<String>,
+        can_cancel: Option<bool>,
+    },
+    /// One line about what a child session is doing. The child's full
+    /// output stays out of the parent's transcript: keeping it out is
+    /// what delegating was for.
+    SubagentActivity { session_id: String, detail: String },
     /// The agent used a tool (ran a command, edited a file, ...).
     /// Legacy shape: headless providers and the fallback notice. The ACP
     /// path emits `ToolCall`/`ToolCallUpdate` instead.
@@ -83,6 +110,21 @@ pub enum AgentEvent {
         message: String,
         questions: Vec<QuestionInfo>,
     },
+    /// The agent asks the user to finish something in a browser — signing
+    /// in to a tool server, most often (ACP url elicitation). The url is
+    /// shown in full and opened only when the user says so.
+    LinkRequested {
+        request_id: String,
+        /// The agent's id for the errand, echoed by `LinkCompleted`.
+        elicitation_id: String,
+        message: String,
+        url: String,
+    },
+    /// The browser errand is finished (ACP `elicitation/complete`).
+    LinkCompleted { elicitation_id: String },
+    /// The agent stopped waiting on a link — it timed out, or the work
+    /// that needed it is over.
+    LinkWithdrawn { request_id: String },
     /// The agent advertised its currently available slash commands (ACP).
     CommandsUpdated { commands: Vec<AvailableCommand> },
     /// A recoverable error surfaced mid-turn. `context` is a stable
@@ -102,6 +144,15 @@ pub enum AgentEvent {
         is_error: bool,
         stop_reason: Option<String>,
     },
+}
+
+/// An amount of money, as the agent reported it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cost {
+    pub amount: f64,
+    /// ISO 4217, e.g. "USD".
+    pub currency: String,
 }
 
 /// One piece of a tool call's reported output (ACP content block).

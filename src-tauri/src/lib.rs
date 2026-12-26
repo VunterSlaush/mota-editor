@@ -7,6 +7,7 @@ mod agent_discovery;
 mod app_badge;
 mod billing_log;
 mod boundary_suggest;
+mod checkpoint;
 mod command_discovery;
 mod commands;
 mod extension_discovery;
@@ -74,6 +75,9 @@ pub fn run() {
             commands::cancel_turn,
             commands::respond_permission,
             commands::respond_question,
+            commands::respond_link,
+            commands::cancel_subagent,
+            commands::rewind_session,
             commands::end_session,
             commands::get_terminal_output,
             commands::list_custom_commands,
@@ -113,6 +117,9 @@ pub fn run() {
             git::git_worktree_remove,
             git::git_worktree_prune,
             git::git_branches_merged,
+            checkpoint::checkpoint_create,
+            checkpoint::checkpoint_preview,
+            checkpoint::checkpoint_restore,
             worktree::worktree_provision,
             worktree::worktree_unprovision,
             worktree::worktree_supports_cow,

@@ -95,6 +95,8 @@ interface Props {
   defaultModel: string;
   defaultEffort: string;
   usage: TabState["usage"];
+  /** What the session has cost so far, for the context gauge. */
+  cost: TabState["cost"];
   /** Fraction of the context window at which auto-compact kicks in. */
   autoCompactThreshold: number;
   onSend: (prompt: string, attachments: readonly string[]) => void;
@@ -143,6 +145,7 @@ export function Composer({
   defaultModel,
   defaultEffort,
   usage,
+  cost,
   autoCompactThreshold,
   onSend,
   onCancel,
@@ -528,7 +531,7 @@ export function Composer({
             />
           </div>
           <div className="composer-card__group">
-            <ContextGauge usage={usage} threshold={autoCompactThreshold} />
+            <ContextGauge usage={usage} cost={cost} threshold={autoCompactThreshold} />
             <ModelPicker
               catalog={modelCatalog}
               problem={modelProblem}

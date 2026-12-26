@@ -1,5 +1,5 @@
 import { modeFromAgentModeId } from "../entities/agentSettings";
-import { infoMessage } from "../entities/message";
+import { infoMessage, linkMessage } from "../entities/message";
 import type { AgentGateway, AgentTurnEvent } from "../ports/agentGateway";
 import { tabById } from "../state/appState";
 import type { Store } from "../state/store";
@@ -11,6 +11,9 @@ import type { Store } from "../state/store";
  * same events flow through SendPrompt; this covers the quiet stretches
  * in between — which is where a session is USUALLY born, since warm-up
  * runs long before the first prompt.
+ *
+ * What outlives any one turn — subagents, links, a rewind — comes here
+ * whether or not one is running.
  */
 export class SessionStatus {
   constructor(
@@ -51,6 +54,64 @@ export class SessionStatus {
         provider: tab.project.provider,
         sessionId: event.providerSessionId,
       });
+    }
+    if (event.kind === "subagent") {
+      this.store.dispatch({
+        type: "subagent/updated",
+        tabId,
+        patch: event.patch,
+        at: Date.now(),
+      });
+    }
+    if (event.kind === "subagentActivity") {
+      this.store.dispatch({
+        type: "subagent/active",
+        tabId,
+        sessionId: event.sessionId,
+        detail: event.detail,
+      });
+    }
+    if (event.kind === "link") {
+      this.store.dispatch({
+        type: "chat/messageAppended",
+        tabId,
+        message: linkMessage(event.message, {
+          requestId: event.requestId,
+          elicitationId: event.elicitationId,
+          url: event.url,
+        }),
+      });
+    }
+    if (event.kind === "linkCompleted") {
+      this.store.dispatch({
+        type: "chat/linkCompleted",
+        tabId,
+        elicitationId: event.elicitationId,
+      });
+    }
+    if (event.kind === "linkWithdrawn") {
+      this.store.dispatch({
+        type: "chat/linkAnswered",
+        tabId,
+        requestId: event.requestId,
+        outcome: "withdrawn",
+      });
+    }
+    if (event.kind === "cursor" && !event.rewindable) {
+      this.store.dispatch({
+        type: "chat/cursorWithdrawn",
+        tabId,
+        cursorId: event.cursorId,
+      });
+    }
+    // Usually the echo of a rewind the user asked for, already applied.
+    // When the agent rewound by itself, this is the only word of it. A
+    // cursor that marks no prompt here is left alone rather than guessed.
+    if (event.kind === "rewound") {
+      const prompt = tab.messages.find((m) => m.turn?.cursor?.id === event.cursorId);
+      if (prompt) {
+        this.store.dispatch({ type: "chat/rewound", tabId, messageId: prompt.id });
+      }
     }
     if (event.kind === "modeChanged") {
       const mapped = modeFromAgentModeId(event.modeId, tab.project.mode);

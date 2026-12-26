@@ -1,4 +1,5 @@
 import type { ChatMessage } from "./message";
+import { hasActiveRun, type SubagentRun } from "./subagentRun";
 
 /**
  * Entities layer — what a project tab's indicator should say at a glance.
@@ -30,6 +31,7 @@ export function hasPendingRequest(messages: readonly ChatMessage[]): boolean {
         m.question.answers === undefined && !m.question.skipped && !m.question.cancelled
       );
     }
+    if (m.link) return m.link.outcome === undefined;
     return false;
   });
 }
@@ -58,17 +60,19 @@ export function tabStatus(tab: {
   readonly messages: readonly ChatMessage[];
   readonly busy: boolean;
   readonly attention?: boolean;
+  readonly subagents?: readonly SubagentRun[];
 }): TabStatus {
   if (hasPendingRequest(tab.messages)) return "needsInput";
   if (endedInError(tab.messages) && !tab.busy) return "error";
-  if (tab.busy) return "busy";
+  // Work handed to a subagent can outlast the turn that handed it out.
+  if (tab.busy || hasActiveRun(tab.subagents)) return "busy";
   if (tab.attention) return "done";
   return "idle";
 }
 
 /**
- * True while this tab has agent work in flight — a turn running, or
- * prompts queued behind it.
+ * True while this tab has agent work in flight — a turn running,
+ * prompts queued behind it, or a subagent still going.
  *
  * Narrower than "not idle" on purpose: an unanswered approval or a
  * failed turn is a tab you can walk away from, while a running turn
@@ -78,8 +82,9 @@ export function tabStatus(tab: {
 export function tabIsWorking(tab: {
   readonly busy: boolean;
   readonly queued: readonly unknown[];
+  readonly subagents?: readonly SubagentRun[];
 }): boolean {
-  return tab.busy || tab.queued.length > 0;
+  return tab.busy || tab.queued.length > 0 || hasActiveRun(tab.subagents);
 }
 
 /** Screen-reader / tooltip wording for each state. */

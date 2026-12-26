@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { userMessage } from "../entities/message";
+import { assistantMessage, linkMessage, userMessage } from "../entities/message";
 import { newProject } from "../entities/project";
 import type { SubtaskScope } from "../entities/subtask";
 import {
@@ -686,5 +686,78 @@ describe("subtasks", () => {
     state = openSubtask(state, "t3", "C:\\work\\beta");
     const on = subtaskTabsOn(state, "c:/work/alpha/");
     expect(on.map((t) => t.project.id)).toEqual(["t2"]);
+  });
+});
+
+describe("session spending and rewinds", () => {
+  const META = { sentAt: 1, mode: "agent", permission: "manual" };
+  const usage = (state: AppState, used: number, amount?: number) =>
+    reduce(state, {
+      type: "tab/usageUpdated",
+      tabId: "t1",
+      used,
+      size: 100,
+      ...(amount === undefined ? {} : { cost: { amount, currency: "USD" } }),
+    });
+  const append = (state: AppState, message: ReturnType<typeof userMessage>) =>
+    reduce(state, { type: "chat/messageAppended", tabId: "t1", message });
+
+  it("keeps the last cost through updates that do not mention it", () => {
+    let state = usage(open(initialState, "t1", "/a"), 10, 0.5);
+    state = usage(state, 20);
+    expect(state.tabs[0].cost).toEqual({ amount: 0.5, currency: "USD" });
+  });
+
+  it("forgets cost and helpers with the session they belonged to", () => {
+    let state = usage(open(initialState, "t1", "/a"), 10, 0.5);
+    state = reduce(state, {
+      type: "subagent/updated",
+      tabId: "t1",
+      patch: { sessionId: "child", state: "running" },
+      at: 1,
+    });
+    state = reduce(state, {
+      type: "chat/sessionReset",
+      tabId: "t1",
+      provider: "claude",
+    });
+    expect(state.tabs[0].cost).toBeUndefined();
+    expect(state.tabs[0].subagents).toBeUndefined();
+  });
+
+  it("drops the prompt and all that followed, and the context they filled", () => {
+    const first = userMessage("first", [], { ...META, tokens: 10 });
+    const second = userMessage("second", [], { ...META, tokens: 30 });
+    let state = usage(open(initialState, "t1", "/a"), 45);
+    for (const message of [first, assistantMessage("a"), second, assistantMessage("b")]) {
+      state = append(state, message);
+    }
+    state = reduce(state, { type: "chat/rewound", tabId: "t1", messageId: second.id });
+
+    expect(state.tabs[0].messages.map((m) => m.text)).toEqual(["first", "a"]);
+    // An estimate until the agent's next report, and marked as one.
+    expect(state.tabs[0].usage).toEqual({ used: 15, size: 100, estimated: true });
+  });
+
+  it("ignores a rewind to a message that is not there", () => {
+    const state = append(open(initialState, "t1", "/a"), userMessage("first"));
+    expect(
+      reduce(state, { type: "chat/rewound", tabId: "t1", messageId: "gone" }).tabs[0],
+    ).toBe(state.tabs[0]);
+  });
+
+  it("does not bring a saved link back as something to do", () => {
+    const link = linkMessage("Sign in", {
+      requestId: "7",
+      elicitationId: "e1",
+      url: "https://example.com",
+    });
+    const state = reduce(open(initialState, "t1", "/a"), {
+      type: "chat/transcriptLoaded",
+      tabId: "t1",
+      sessionId: "h1",
+      messages: [link],
+    });
+    expect(state.tabs[0].messages[0].link?.outcome).toBe("withdrawn");
   });
 });

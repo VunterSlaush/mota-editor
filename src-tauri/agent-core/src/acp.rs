@@ -6,10 +6,12 @@
 //! Protocol: JSON-RPC 2.0, newline-delimited, over the agent's stdio.
 //! Spec: <https://agentclientprotocol.com> (protocolVersion 1).
 
+use std::collections::BTreeMap;
+
 use serde_json::{json, Value};
 
 use crate::event::{
-    AgentEvent, AvailableCommand, PermissionOptionInfo, PlanEntry, QuestionInfo,
+    AgentEvent, AvailableCommand, Cost, PermissionOptionInfo, PlanEntry, QuestionInfo,
     QuestionOptionInfo, ToolContent, ToolLocation,
 };
 use crate::provider::truncate;
@@ -277,9 +279,17 @@ pub fn initialize_request(id: i64) -> Value {
                 // `disallowedTools` unless this is present, so without it
                 // the model is told the tool does not exist and has to
                 // guess instead. `{}` is the spec's "supported" value.
-                // URL elicitation is deliberately not advertised: it would
-                // send the user out to a browser mid-turn.
-                "elicitation": { "form": {} }
+                // URL elicitation is what lets an agent run a tool
+                // server's OAuth itself: it hands over a link, and the
+                // token never passes through this app.
+                "elicitation": { "form": {}, "url": {} },
+                // Cursors name points in the conversation; declaring
+                // rewind is what makes the agent say which of them the
+                // conversation can go back to.
+                "session": { "cursors": {}, "rewind": {} },
+                // Work an agent delegates arrives under a session id of
+                // its own instead of mixed into the parent's stream.
+                "subagents": {}
             },
             "clientInfo": {
                 "name": "mota-editor",
@@ -304,6 +314,9 @@ pub struct AgentCaps {
     pub session_resume: bool,
     pub prompt_image: bool,
     pub prompt_embedded_context: bool,
+    /// The agent can reach MCP servers over HTTP. Every agent takes
+    /// stdio ones; this is the one that has to be asked about.
+    pub mcp_http: bool,
     pub agent_name: Option<String>,
     pub auth_method_count: usize,
 }
@@ -334,6 +347,10 @@ pub fn parse_initialize_result(result: &Value) -> Result<AgentCaps, String> {
             .unwrap_or(false),
         prompt_embedded_context: caps
             .pointer("/promptCapabilities/embeddedContext")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        mcp_http: caps
+            .pointer("/mcpCapabilities/http")
             .and_then(Value::as_bool)
             .unwrap_or(false),
         agent_name: result
@@ -394,37 +411,142 @@ pub fn session_new_request(id: i64, cwd: &str, mcp_servers: &[McpServer]) -> Val
     })
 }
 
-/// One stdio MCP server, in ACP's shape.
+/// One MCP server to hand an agent, by how the agent reaches it.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct McpServer {
-    pub name: String,
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub env: std::collections::BTreeMap<String, String>,
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum McpServer {
+    /// A program the agent starts and talks to over its stdio.
+    Stdio {
+        name: String,
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
+    },
+    /// A server already running somewhere, reached by URL.
+    Http {
+        name: String,
+        url: String,
+        /// Values may name environment variables as `${NAME}`, so a token
+        /// need not be written into the workspace file.
+        #[serde(default)]
+        headers: BTreeMap<String, String>,
+    },
 }
 
-/// ACP wants env as a list of name/value pairs, not an object.
+/// The servers this agent can actually be given, with header variables
+/// filled in, plus a line for the user about each one left out.
+///
+/// Leaving a server out and saying so beats sending it anyway: an agent
+/// that never advertised HTTP may refuse the whole session over it, and a
+/// header holding a literal `${TOKEN}` fails as a puzzling 401.
+///
+/// `env` looks a variable up; it is a parameter so this stays free of I/O.
+pub fn deliverable_servers(
+    servers: &[McpServer],
+    caps: &AgentCaps,
+    env: impl Fn(&str) -> Option<String>,
+) -> (Vec<McpServer>, Vec<String>) {
+    let mut deliverable = Vec::new();
+    let mut problems = Vec::new();
+    for server in servers {
+        let McpServer::Http { name, url, headers } = server else {
+            deliverable.push(server.clone());
+            continue;
+        };
+        if !caps.mcp_http {
+            problems.push(format!(
+                "“{name}” was left out: this agent cannot use tool servers over HTTP."
+            ));
+            continue;
+        }
+        match expand_headers(headers, &env) {
+            Ok(headers) => deliverable.push(McpServer::Http {
+                name: name.clone(),
+                url: url.clone(),
+                headers,
+            }),
+            Err(variable) => problems.push(format!(
+                "“{name}” was left out: its headers use ${{{variable}}}, which is not set in \
+                 your shell environment."
+            )),
+        }
+    }
+    (deliverable, problems)
+}
+
+fn expand_headers(
+    headers: &BTreeMap<String, String>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<BTreeMap<String, String>, String> {
+    headers
+        .iter()
+        .map(|(name, value)| Ok((name.clone(), expand_variables(value, &env)?)))
+        .collect()
+}
+
+/// Fill in every `${NAME}`; the error is the first name with no value.
+/// Anything that is not a well-formed reference is left as written.
+fn expand_variables(
+    text: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let mut expanded = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        expanded.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let name = after.split('}').next().filter(|name| {
+            name.len() < after.len() && is_variable_name(name)
+        });
+        match name {
+            Some(name) => {
+                expanded.push_str(&env(name).ok_or_else(|| name.to_owned())?);
+                rest = &after[name.len() + 1..];
+            }
+            None => {
+                expanded.push_str("${");
+                rest = after;
+            }
+        }
+    }
+    expanded.push_str(rest);
+    Ok(expanded)
+}
+
+fn is_variable_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// ACP wants env and headers as lists of name/value pairs, not objects,
+/// and marks only the non-stdio transports with a `type`.
 fn mcp_server_params(servers: &[McpServer]) -> Value {
     Value::Array(
         servers
             .iter()
-            .map(|server| {
-                json!({
-                    "name": server.name,
-                    "command": server.command,
-                    "args": server.args,
-                    "env": server
-                        .env
-                        .iter()
-                        .map(|(name, value)| json!({ "name": name, "value": value }))
-                        .collect::<Vec<_>>(),
-                })
+            .map(|server| match server {
+                McpServer::Stdio { name, command, args, env } => json!({
+                    "name": name,
+                    "command": command,
+                    "args": args,
+                    "env": name_value_pairs(env),
+                }),
+                McpServer::Http { name, url, headers } => json!({
+                    "type": "http",
+                    "name": name,
+                    "url": url,
+                    "headers": name_value_pairs(headers),
+                }),
             })
             .collect(),
     )
+}
+
+fn name_value_pairs(map: &BTreeMap<String, String>) -> Vec<Value> {
+    map.iter()
+        .map(|(name, value)| json!({ "name": name, "value": value }))
+        .collect()
 }
 
 /// List the agent's own saved sessions for this project.
@@ -507,6 +629,18 @@ pub fn cancel_notification(session_id: &str) -> Value {
     })
 }
 
+/// Drop the conversation from a cursor on, keeping the same session.
+/// Files are untouched. Only for a cursor the agent announced as
+/// rewindable (`AgentEvent::CursorUpdated`).
+pub fn session_rewind_request(id: i64, session_id: &str, cursor_id: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "session/rewind",
+        "params": { "sessionId": session_id, "cursorId": cursor_id }
+    })
+}
+
 pub fn permission_selected_response(id: i64, option_id: &str) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -536,6 +670,12 @@ pub fn elicitation_accept_response(id: i64, answers: &[(String, String)]) -> Val
         "id": id,
         "result": { "action": "accept", "content": Value::Object(content) }
     })
+}
+
+/// The user agreed to open the agent's link. Not a claim that what is on
+/// the other end of it got done.
+pub fn link_accepted_response(id: i64) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": { "action": "accept" } })
 }
 
 /// The user chose not to answer. The agent carries on without the answers
@@ -713,6 +853,8 @@ pub enum Incoming {
     /// The agent asks the user to approve a tool action.
     PermissionRequest {
         id: i64,
+        /// Who is asking: the tab's own session, or a child of it.
+        session_id: Option<String>,
         title: String,
         options: Vec<PermissionOptionInfo>,
         /// The plan text, when this is a plan approval (plan mode).
@@ -731,8 +873,10 @@ pub enum Incoming {
         message: String,
         questions: Vec<QuestionInfo>,
     },
-    /// An elicitation we advertised no support for (url mode). Declined
-    /// rather than errored: the agent should carry on, not fail the turn.
+    /// The agent asks the user to open a link (url elicitation).
+    LinkRequest { id: i64, elicitation_id: String, message: String, url: String },
+    /// An elicitation this client cannot render. Declined rather than
+    /// errored: the agent should carry on, not fail the turn.
     UnsupportedElicitation { id: i64 },
     /// A permission request offering nothing the user could choose. Shown
     /// as a card it would be a dead end — no buttons, and an agent
@@ -740,7 +884,9 @@ pub enum Incoming {
     /// with a turn that never ends. Cancelled instead, and said out loud.
     UnanswerablePermission { id: i64, title: String },
     /// `session/update` notification, already translated to domain events.
-    Updates(Vec<AgentEvent>),
+    /// `session_id` says whose they are: a tab's session and the children
+    /// it delegated to share one wire.
+    Updates { session_id: Option<String>, events: Vec<AgentEvent> },
     /// The agent wants to read a file through the client (`fs/read_text_file`).
     FsReadRequest {
         id: i64,
@@ -754,6 +900,8 @@ pub enum Incoming {
     FsWriteRequest { id: i64, path: String, content: String },
     /// The agent wants a terminal (`terminal/*`).
     Terminal(TerminalRequest),
+    /// The agent no longer wants an answer to one of its requests.
+    RequestCancelled { id: i64 },
     /// Any other request from the agent — must be answered with an error
     /// since we advertise no such capability.
     UnsupportedRequest { id: i64, method: String },
@@ -875,9 +1023,27 @@ pub fn parse_incoming(line: &str) -> Option<Incoming> {
                 }),
             }
         }
-        (Some("session/update"), None) => Some(Incoming::Updates(
-            value.get("params").map(translate_update).unwrap_or_default(),
-        )),
+        (Some("session/update"), None) => Some(Incoming::Updates {
+            session_id: session_id_of(&value),
+            events: value.get("params").map(translate_update).unwrap_or_default(),
+        }),
+        (Some("elicitation/complete"), None) => Some(
+            match value.pointer("/params/elicitationId").and_then(Value::as_str) {
+                Some(elicitation_id) => Incoming::Updates {
+                    session_id: None,
+                    events: vec![AgentEvent::LinkCompleted {
+                        elicitation_id: elicitation_id.to_owned(),
+                    }],
+                },
+                None => Incoming::Ignored,
+            },
+        ),
+        (Some("$/cancel_request"), None) => Some(
+            match value.pointer("/params/requestId").and_then(Value::as_i64) {
+                Some(id) => Incoming::RequestCancelled { id },
+                None => Incoming::Ignored,
+            },
+        ),
         (Some(method), Some(id)) if method.starts_with("terminal/") => {
             let params = value.get("params").cloned().unwrap_or(Value::Null);
             Some(match classify_terminal(method, id, &params) {
@@ -894,6 +1060,13 @@ pub fn parse_incoming(line: &str) -> Option<Incoming> {
         }),
         _ => Some(Incoming::Ignored),
     }
+}
+
+fn session_id_of(message: &Value) -> Option<String> {
+    message
+        .pointer("/params/sessionId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 fn classify_response(id: i64, value: &Value) -> Incoming {
@@ -949,6 +1122,7 @@ fn classify_permission_request(id: i64, value: &Value) -> Incoming {
     }
     Incoming::PermissionRequest {
         id,
+        session_id: session_id_of(value),
         title,
         options,
         plan_markdown,
@@ -963,19 +1137,49 @@ fn classify_permission_request(id: i64, value: &Value) -> Incoming {
 /// AskUserQuestion bridge (Claude, Codex, ...) can be recognised alike.
 const CUSTOM_ANSWER_META: &str = "_askUserQuestionCustomAnswer";
 
-/// Classify an `elicitation/create` request. Only form mode is supported
-/// (it is the only mode we advertise); anything else is declined.
+/// Classify an `elicitation/create` request: a form to answer or a link
+/// to open. Anything else is declined.
 fn classify_elicitation(id: i64, value: &Value) -> Incoming {
     let params = value.get("params").cloned().unwrap_or(Value::Null);
-    if params.get("mode").and_then(Value::as_str) != Some("form") {
+    match params.get("mode").and_then(Value::as_str) {
+        Some("form") => classify_form(id, &params),
+        Some("url") => classify_link(id, &params),
+        _ => Incoming::UnsupportedElicitation { id },
+    }
+}
+
+/// A link with no address, or one that is not a web page, is nothing to
+/// put a button on: the agent names the url, and `file:` or a custom
+/// scheme would have the user launch something else entirely.
+fn classify_link(id: i64, params: &Value) -> Incoming {
+    let url = params.get("url").and_then(Value::as_str).unwrap_or_default().trim();
+    let scheme = url.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
+    if !matches!(scheme.as_deref(), Some("https" | "http")) {
         return Incoming::UnsupportedElicitation { id };
     }
+    Incoming::LinkRequest {
+        id,
+        elicitation_id: params
+            .get("elicitationId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        message: params
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("The agent wants to open a web page")
+            .to_owned(),
+        url: url.to_owned(),
+    }
+}
+
+fn classify_form(id: i64, params: &Value) -> Incoming {
     let message = params
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or("The agent has a question")
         .to_owned();
-    let questions = parse_elicitation_questions(&params, &message);
+    let questions = parse_elicitation_questions(params, &message);
     if questions.is_empty() {
         // A form we cannot render is worse than no form: declining lets
         // the agent proceed instead of waiting on a card that never came.
@@ -1001,7 +1205,7 @@ fn parse_elicitation_questions(params: &Value, message: &str) -> Vec<QuestionInf
     };
 
     // Custom-answer fields, indexed by the question they belong to.
-    let mut custom_for: std::collections::BTreeMap<String, String> = Default::default();
+    let mut custom_for: BTreeMap<String, String> = BTreeMap::new();
     for (field, schema) in properties {
         if let Some(owner) = custom_answer_owner(schema) {
             custom_for.insert(owner, field.clone());
@@ -1322,7 +1526,7 @@ fn translate_update(params: &Value) -> Vec<AgentEvent> {
             let size = update.get("size").and_then(Value::as_u64);
             match (used, size) {
                 (Some(used), Some(size)) if size > 0 => {
-                    vec![AgentEvent::UsageUpdated { used, size }]
+                    vec![AgentEvent::UsageUpdated { used, size, cost: parse_cost(update) }]
                 }
                 _ => Vec::new(),
             }
@@ -1334,10 +1538,105 @@ fn translate_update(params: &Value) -> Vec<AgentEvent> {
                 .map(|commands| commands.iter().filter_map(parse_command).collect())
                 .unwrap_or_default(),
         }],
+        Some("cursor_update") => parse_cursor(update).into_iter().collect(),
+        Some("session_rewound") => update
+            .get("cursorId")
+            .and_then(Value::as_str)
+            .map(|id| vec![AgentEvent::SessionRewound { cursor_id: id.to_owned() }])
+            .unwrap_or_default(),
+        Some("subagent_update") => parse_subagent(update).into_iter().collect(),
         // Session info and unknown update kinds: tolerated per spec
         // ("ignore unknown updates").
         _ => Vec::new(),
     }
+}
+
+/// The session's running cost, when this update carries one. A negative
+/// or missing amount is no figure at all rather than a free session.
+fn parse_cost(update: &Value) -> Option<Cost> {
+    let amount = update.pointer("/cost/amount")?.as_f64()?;
+    let currency = update.pointer("/cost/currency")?.as_str()?;
+    (amount.is_finite() && amount >= 0.0 && !currency.is_empty())
+        .then(|| Cost { amount, currency: currency.to_owned() })
+}
+
+/// What a cursor can be used for. An update that leaves `capabilities`
+/// out says nothing new about it; `null` withdraws everything.
+fn parse_cursor(update: &Value) -> Option<AgentEvent> {
+    let cursor_id = update.get("cursorId")?.as_str()?;
+    let capabilities = update.get("capabilities")?;
+    let before_a_prompt = update.pointer("/anchor/type").and_then(Value::as_str)
+        == Some("user_message")
+        && update.pointer("/anchor/position").and_then(Value::as_str) == Some("before");
+    Some(AgentEvent::CursorUpdated {
+        cursor_id: cursor_id.to_owned(),
+        rewindable: before_a_prompt
+            && capabilities.get("rewind").is_some_and(|rewind| !rewind.is_null()),
+    })
+}
+
+/// A child session's announcement or patch. Absent fields stay `None`
+/// (unchanged); a null label becomes the empty string (cleared).
+fn parse_subagent(update: &Value) -> Option<AgentEvent> {
+    let label = |field: &str| {
+        update
+            .get(field)
+            .map(|value| truncate(value.as_str().unwrap_or_default(), 200))
+    };
+    let state = update.get("state");
+    Some(AgentEvent::SubagentUpdated {
+        session_id: update.get("sessionId")?.as_str()?.to_owned(),
+        title: label("title"),
+        description: label("description"),
+        state: state.map(|state| subagent_state(state).to_owned()),
+        problem: state.and_then(subagent_problem),
+        can_cancel: update
+            .get("capabilities")
+            .map(|caps| caps.get("cancel").is_some_and(|cancel| !cancel.is_null())),
+    })
+}
+
+/// Stopped on request is told apart from idle: it is neither a job done
+/// nor something that went wrong.
+fn subagent_state(state: &Value) -> &str {
+    if state.get("stopReason").and_then(Value::as_str) == Some("cancelled") {
+        return "stopped";
+    }
+    // A cleared state is unconfirmed activity, not idleness.
+    state.get("state").and_then(Value::as_str).unwrap_or("unknown")
+}
+
+/// What went wrong for a child that did not simply finish.
+fn subagent_problem(state: &Value) -> Option<String> {
+    if let Some(message) = state.pointer("/error/message").and_then(Value::as_str) {
+        return Some(truncate(message, 200));
+    }
+    match state.get("stopReason").and_then(Value::as_str)? {
+        "end_turn" | "cancelled" => None,
+        "max_tokens" => Some("Hit its output limit".to_owned()),
+        "max_turn_requests" => Some("Hit its request limit".to_owned()),
+        "refusal" => Some("Declined to continue".to_owned()),
+        other => Some(truncate(other, 80)),
+    }
+}
+
+/// A child's own updates, boiled down to what the runs view shows. A
+/// child that delegates again announces its children through its own
+/// session, so those announcements pass through as they are.
+pub fn child_events(session_id: &str, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            AgentEvent::ToolCall { title, .. } if !title.trim().is_empty() => {
+                Some(AgentEvent::SubagentActivity {
+                    session_id: session_id.to_owned(),
+                    detail: title,
+                })
+            }
+            AgentEvent::SubagentUpdated { .. } => Some(event),
+            _ => None,
+        })
+        .collect()
 }
 
 fn parse_plan_entry(value: &Value) -> Option<PlanEntry> {
@@ -1544,6 +1843,23 @@ fn display_name(provider_id: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Updates as the tab's own session ("s" in every line below) sends them.
+    fn updates(events: Vec<AgentEvent>) -> Incoming {
+        Incoming::Updates { session_id: Some("s".to_owned()), events }
+    }
+
+    /// One `session/update` line, parsed down to its events.
+    fn events_of(update: Value) -> Vec<AgentEvent> {
+        let line = json!({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": "s", "update": update }
+        });
+        match parse_incoming(&line.to_string()) {
+            Some(Incoming::Updates { events, .. }) => events,
+            other => panic!("expected updates, got {other:?}"),
+        }
+    }
     use crate::turn::test_request;
 
     #[test]
@@ -1623,7 +1939,7 @@ mod tests {
                 {"name":"init","description":"Create CLAUDE.md"}]}}}"#
             .replace('\n', "");
         match parse_incoming(&line) {
-            Some(Incoming::Updates(events)) => match &events[0] {
+            Some(Incoming::Updates { events, .. }) => match &events[0] {
                 AgentEvent::CommandsUpdated { commands } => {
                     assert_eq!(commands.len(), 2);
                     assert_eq!(commands[0].name, "/compact");
@@ -1811,13 +2127,22 @@ mod tests {
     }
 
     #[test]
-    fn initialize_advertises_form_elicitation_but_not_url() {
+    fn initialize_advertises_both_ways_of_asking_the_user() {
         // Claude's adapter disallows the AskUserQuestion tool outright
         // unless form elicitation is advertised, so this is the whole
-        // reason the agent can ask anything at all.
+        // reason the agent can ask anything at all. Without url it will
+        // not run a tool server's sign-in either.
         let caps = &initialize_request(0)["params"]["clientCapabilities"];
-        assert_eq!(caps["elicitation"]["form"], json!({}));
-        assert!(caps["elicitation"].get("url").is_none());
+        assert_eq!(caps["elicitation"], json!({ "form": {}, "url": {} }));
+    }
+
+    #[test]
+    fn initialize_advertises_rewind_and_subagents() {
+        let caps = &initialize_request(0)["params"]["clientCapabilities"];
+        // The adapter announces no cursor at all without `cursors`, and
+        // marks none of them rewindable without `rewind`.
+        assert_eq!(caps["session"], json!({ "cursors": {}, "rewind": {} }));
+        assert_eq!(caps["subagents"], json!({}));
     }
 
     /// The exact wire shape `claude-agent-acp` sends for AskUserQuestion.
@@ -1895,14 +2220,7 @@ mod tests {
     }
 
     #[test]
-    fn url_and_unrenderable_elicitations_are_declined_not_errored() {
-        // We never advertise url mode, but a server MCP could still try.
-        let url = ask_line(r#"{"mode":"url","sessionId":"s","url":"https://x","message":"Sign in"}"#);
-        assert_eq!(
-            parse_incoming(&url),
-            Some(Incoming::UnsupportedElicitation { id: 11 })
-        );
-
+    fn an_unrenderable_form_is_declined_not_errored() {
         // A form with no choices is not something this UI can render.
         let empty = ask_line(
             r#"{"mode":"form","sessionId":"s","message":"Type something",
@@ -1942,7 +2260,7 @@ mod tests {
     }
 
     fn test_server() -> McpServer {
-        McpServer {
+        McpServer::Stdio {
             name: "files".to_owned(),
             command: "npx".to_owned(),
             args: vec!["-y".to_owned(), "@modelcontextprotocol/server-filesystem".to_owned()],
@@ -2196,7 +2514,7 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&line),
-            Some(Incoming::Updates(vec![AgentEvent::AssistantDelta { text: "Hel".into() }]))
+            Some(updates(vec![AgentEvent::AssistantDelta { text: "Hel".into() }]))
         );
     }
 
@@ -2207,7 +2525,7 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&line),
-            Some(Incoming::Updates(vec![AgentEvent::ToolCall {
+            Some(updates(vec![AgentEvent::ToolCall {
                 id: "c1".into(),
                 kind: "read".into(),
                 title: "Reading config".into(),
@@ -2223,7 +2541,7 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&line),
-            Some(Incoming::Updates(vec![AgentEvent::ToolUse {
+            Some(updates(vec![AgentEvent::ToolUse {
                 name: "read".into(),
                 detail: "Reading config".into()
             }]))
@@ -2237,7 +2555,7 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&line),
-            Some(Incoming::Updates(vec![AgentEvent::ToolCallUpdate {
+            Some(updates(vec![AgentEvent::ToolCallUpdate {
                 id: "c1".into(),
                 status: Some("completed".into()),
                 title: None,
@@ -2252,7 +2570,7 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&retitled),
-            Some(Incoming::Updates(vec![AgentEvent::ToolCallUpdate {
+            Some(updates(vec![AgentEvent::ToolCallUpdate {
                 id: "c2".into(),
                 status: Some("weird".into()),
                 title: Some("New title".into()),
@@ -2264,7 +2582,7 @@ mod tests {
         let anonymous = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
             "update":{"sessionUpdate":"tool_call_update","status":"completed"}}}"#
             .replace('\n', "");
-        assert_eq!(parse_incoming(&anonymous), Some(Incoming::Updates(vec![])));
+        assert_eq!(parse_incoming(&anonymous), Some(updates(vec![])));
     }
 
     #[test]
@@ -2279,7 +2597,7 @@ mod tests {
             "locations":[{"path":"/w/a.ts","line":3},{"path":"/w/b.ts"}]}}}"#
             .replace('\n', "");
         match parse_incoming(&line) {
-            Some(Incoming::Updates(events)) => match &events[0] {
+            Some(Incoming::Updates { events, .. }) => match &events[0] {
                 AgentEvent::ToolCallUpdate { content, locations, status, .. } => {
                     assert_eq!(status.as_deref(), Some("completed"));
                     assert_eq!(
@@ -2320,7 +2638,7 @@ mod tests {
             "content":[{"type":"diff","path":"/w/a.ts","newText":"created"}]}}}"#
             .replace('\n', "");
         match parse_incoming(&line) {
-            Some(Incoming::Updates(events)) => {
+            Some(Incoming::Updates { events, .. }) => {
                 assert_eq!(events.len(), 2);
                 assert!(matches!(events[0], AgentEvent::ToolCall { .. }));
                 match &events[1] {
@@ -2349,7 +2667,7 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&image),
-            Some(Incoming::Updates(vec![AgentEvent::AssistantDelta {
+            Some(updates(vec![AgentEvent::AssistantDelta {
                 text: "[image]".into()
             }]))
         );
@@ -2358,7 +2676,7 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&link),
-            Some(Incoming::Updates(vec![AgentEvent::AssistantDelta {
+            Some(updates(vec![AgentEvent::AssistantDelta {
                 text: "[link: spec.md]".into()
             }]))
         );
@@ -2366,7 +2684,7 @@ mod tests {
         let unknown = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
             "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"hologram"}}}}"#
             .replace('\n', "");
-        assert_eq!(parse_incoming(&unknown), Some(Incoming::Updates(vec![])));
+        assert_eq!(parse_incoming(&unknown), Some(updates(vec![])));
     }
 
     #[test]
@@ -2376,12 +2694,12 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&line),
-            Some(Incoming::Updates(vec![AgentEvent::ModeChanged { mode_id: "plan".into() }]))
+            Some(updates(vec![AgentEvent::ModeChanged { mode_id: "plan".into() }]))
         );
         let empty = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
             "update":{"sessionUpdate":"current_mode_update"}}}"#
             .replace('\n', "");
-        assert_eq!(parse_incoming(&empty), Some(Incoming::Updates(vec![])));
+        assert_eq!(parse_incoming(&empty), Some(updates(vec![])));
     }
 
     #[test]
@@ -2391,7 +2709,11 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&line),
-            Some(Incoming::Updates(vec![AgentEvent::UsageUpdated { used: 33350, size: 200000 }]))
+            Some(updates(vec![AgentEvent::UsageUpdated {
+                used: 33350,
+                size: 200000,
+                cost: None,
+            }]))
         );
     }
 
@@ -2400,7 +2722,7 @@ mod tests {
         let line = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
             "update":{"sessionUpdate":"session_info_update","title":"x"}}}"#
             .replace('\n', "");
-        assert_eq!(parse_incoming(&line), Some(Incoming::Updates(vec![])));
+        assert_eq!(parse_incoming(&line), Some(updates(vec![])));
     }
 
     #[test]
@@ -2424,7 +2746,7 @@ mod tests {
             .replace('\n', "");
         assert_eq!(
             parse_incoming(&thought),
-            Some(Incoming::Updates(vec![AgentEvent::ThoughtDelta { text: "Hmm".into() }]))
+            Some(updates(vec![AgentEvent::ThoughtDelta { text: "Hmm".into() }]))
         );
 
         let plan = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
@@ -2433,7 +2755,7 @@ mod tests {
                 {"content":"Wire the adapter","priority":"medium","status":"pending"}]}}}"#
             .replace('\n', "");
         match parse_incoming(&plan) {
-            Some(Incoming::Updates(events)) => match &events[0] {
+            Some(Incoming::Updates { events, .. }) => match &events[0] {
                 AgentEvent::PlanUpdated { entries } => {
                     assert_eq!(entries.len(), 2);
                     assert_eq!(entries[0].content, "Add the port");
@@ -2744,6 +3066,345 @@ mod tests {
                 is_error: false,
                 stop_reason: Some("cancelled".into()),
             }
+        );
+    }
+
+    // ---- Cost ----
+
+    #[test]
+    fn a_reported_cost_travels_with_the_usage() {
+        assert_eq!(
+            events_of(json!({
+                "sessionUpdate": "usage_update", "used": 10, "size": 100,
+                "cost": { "amount": 0.0173, "currency": "USD" }
+            })),
+            vec![AgentEvent::UsageUpdated {
+                used: 10,
+                size: 100,
+                cost: Some(Cost { amount: 0.0173, currency: "USD".to_owned() }),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_nonsense_cost_is_no_cost_and_keeps_the_usage() {
+        for cost in [
+            json!(null),
+            json!({ "amount": -1.0, "currency": "USD" }),
+            json!({ "amount": "free", "currency": "USD" }),
+            json!({ "amount": 1.0 }),
+        ] {
+            assert_eq!(
+                events_of(json!({
+                    "sessionUpdate": "usage_update", "used": 10, "size": 100, "cost": cost
+                })),
+                vec![AgentEvent::UsageUpdated { used: 10, size: 100, cost: None }]
+            );
+        }
+    }
+
+    // ---- Cursors and rewind ----
+
+    fn cursor(capabilities: Value, position: &str) -> Value {
+        json!({
+            "sessionUpdate": "cursor_update", "cursorId": "before:u1",
+            "capabilities": capabilities,
+            "anchor": { "type": "user_message", "messageId": "u1", "position": position }
+        })
+    }
+
+    #[test]
+    fn a_cursor_before_a_prompt_can_be_rewound_to() {
+        assert_eq!(
+            events_of(cursor(json!({ "fork": {}, "rewind": {} }), "before")),
+            vec![AgentEvent::CursorUpdated {
+                cursor_id: "before:u1".to_owned(),
+                rewindable: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_cursor_the_agent_withdrew_can_not() {
+        for update in [
+            cursor(json!(null), "before"),
+            cursor(json!({ "fork": {} }), "before"),
+            cursor(json!({ "rewind": null }), "before"),
+            // The end of a turn is a place to fork, not to go back to.
+            cursor(json!({ "rewind": {} }), "after"),
+        ] {
+            assert_eq!(
+                events_of(update),
+                vec![AgentEvent::CursorUpdated {
+                    cursor_id: "before:u1".to_owned(),
+                    rewindable: false,
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn a_cursor_update_that_says_nothing_about_its_uses_changes_nothing() {
+        assert_eq!(
+            events_of(json!({ "sessionUpdate": "cursor_update", "cursorId": "c1" })),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn a_rewind_is_reported_by_its_cursor() {
+        assert_eq!(
+            events_of(json!({ "sessionUpdate": "session_rewound", "cursorId": "c1" })),
+            vec![AgentEvent::SessionRewound { cursor_id: "c1".to_owned() }]
+        );
+        let request = session_rewind_request(4, "s", "c1");
+        assert_eq!(request["method"], "session/rewind");
+        assert_eq!(request["params"], json!({ "sessionId": "s", "cursorId": "c1" }));
+    }
+
+    // ---- Subagents ----
+
+    #[test]
+    fn a_child_session_is_announced_with_what_it_is_for() {
+        assert_eq!(
+            events_of(json!({
+                "sessionUpdate": "subagent_update", "sessionId": "child",
+                "title": "Investigate", "description": "Reads the tests",
+                "capabilities": { "cancel": {} }, "state": { "state": "running" }
+            })),
+            vec![AgentEvent::SubagentUpdated {
+                session_id: "child".to_owned(),
+                title: Some("Investigate".to_owned()),
+                description: Some("Reads the tests".to_owned()),
+                state: Some("running".to_owned()),
+                problem: None,
+                can_cancel: Some(true),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_child_patch_keeps_absent_and_cleared_apart() {
+        assert_eq!(
+            events_of(json!({
+                "sessionUpdate": "subagent_update", "sessionId": "child",
+                "description": null, "state": null, "capabilities": null
+            })),
+            vec![AgentEvent::SubagentUpdated {
+                session_id: "child".to_owned(),
+                title: None,
+                description: Some(String::new()),
+                state: Some("unknown".to_owned()),
+                problem: None,
+                can_cancel: Some(false),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_child_that_did_not_finish_says_why() {
+        let end_of = |state: Value| {
+            let update = json!({
+                "sessionUpdate": "subagent_update", "sessionId": "child", "state": state
+            });
+            match events_of(update).remove(0) {
+                AgentEvent::SubagentUpdated { state, problem, .. } => (state, problem),
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+        let ended = |state: &str, problem: Option<&str>| {
+            (Some(state.to_owned()), problem.map(str::to_owned))
+        };
+        assert_eq!(
+            end_of(json!({ "state": "idle", "stopReason": "end_turn" })),
+            ended("idle", None)
+        );
+        // Stopped because someone asked: not finished, and no fault either.
+        assert_eq!(
+            end_of(json!({ "state": "idle", "stopReason": "cancelled" })),
+            ended("stopped", None)
+        );
+        assert_eq!(
+            end_of(json!({ "state": "idle", "error": { "message": "boom" } })),
+            ended("idle", Some("boom"))
+        );
+    }
+
+    #[test]
+    fn updates_say_whose_session_they_belong_to() {
+        let line = r#"{"method":"session/update","params":{"sessionId":"child",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}}}"#
+            .replace('\n', "");
+        match parse_incoming(&line) {
+            Some(Incoming::Updates { session_id, .. }) => {
+                assert_eq!(session_id.as_deref(), Some("child"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_childs_words_stay_out_and_its_steps_become_activity() {
+        let grandchild = AgentEvent::SubagentUpdated {
+            session_id: "grandchild".to_owned(),
+            title: None,
+            description: None,
+            state: None,
+            problem: None,
+            can_cancel: None,
+        };
+        let events = child_events(
+            "child",
+            vec![
+                AgentEvent::AssistantDelta { text: "thinking aloud".to_owned() },
+                AgentEvent::ToolCall {
+                    id: "c1".to_owned(),
+                    kind: "read".to_owned(),
+                    title: "Read main.ts".to_owned(),
+                    status: "pending".to_owned(),
+                },
+                AgentEvent::UsageUpdated { used: 1, size: 2, cost: None },
+                grandchild.clone(),
+            ],
+        );
+        assert_eq!(
+            events,
+            vec![
+                AgentEvent::SubagentActivity {
+                    session_id: "child".to_owned(),
+                    detail: "Read main.ts".to_owned(),
+                },
+                grandchild,
+            ]
+        );
+    }
+
+    // ---- Links ----
+
+    #[test]
+    fn a_link_to_open_reaches_the_user_with_its_full_address() {
+        let line = ask_line(
+            r#"{"mode":"url","sessionId":"s","elicitationId":"e1",
+                "url":"https://auth.example.com/authorize?x=1","message":"Sign in to Linear"}"#,
+        );
+        assert_eq!(
+            parse_incoming(&line.replace('\n', "")),
+            Some(Incoming::LinkRequest {
+                id: 11,
+                elicitation_id: "e1".to_owned(),
+                message: "Sign in to Linear".to_owned(),
+                url: "https://auth.example.com/authorize?x=1".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_link_that_is_not_a_web_page_is_declined() {
+        for url in ["", "file:///etc/passwd", "vscode://run", "javascript:alert(1)"] {
+            let line = ask_line(&format!(r#"{{"mode":"url","elicitationId":"e","url":"{url}"}}"#));
+            assert_eq!(
+                parse_incoming(&line),
+                Some(Incoming::UnsupportedElicitation { id: 11 }),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finished_errand_is_reported_by_the_agents_own_id() {
+        let line = r#"{"jsonrpc":"2.0","method":"elicitation/complete","params":{"elicitationId":"e1"}}"#;
+        assert_eq!(
+            parse_incoming(line),
+            Some(Incoming::Updates {
+                session_id: None,
+                events: vec![AgentEvent::LinkCompleted { elicitation_id: "e1".to_owned() }],
+            })
+        );
+    }
+
+    #[test]
+    fn a_request_the_agent_gave_up_on_is_recognised() {
+        assert_eq!(
+            parse_incoming(r#"{"method":"$/cancel_request","params":{"requestId":7}}"#),
+            Some(Incoming::RequestCancelled { id: 7 })
+        );
+        assert_eq!(
+            parse_incoming(r#"{"method":"$/cancel_request","params":{"requestId":"x"}}"#),
+            Some(Incoming::Ignored)
+        );
+    }
+
+    // ---- HTTP tool servers ----
+
+    fn http_server(authorization: &str) -> McpServer {
+        McpServer::Http {
+            name: "linear".to_owned(),
+            url: "https://mcp.linear.app/mcp".to_owned(),
+            headers: [("Authorization".to_owned(), authorization.to_owned())].into(),
+        }
+    }
+
+    fn http_caps() -> AgentCaps {
+        AgentCaps { mcp_http: true, ..AgentCaps::default() }
+    }
+
+    #[test]
+    fn an_http_server_is_sent_with_its_type_and_header_pairs() {
+        let message = session_new_request(1, "/work", &[http_server("Bearer t")]);
+        assert_eq!(
+            message["params"]["mcpServers"][0],
+            json!({
+                "type": "http", "name": "linear", "url": "https://mcp.linear.app/mcp",
+                "headers": [{ "name": "Authorization", "value": "Bearer t" }]
+            })
+        );
+        // A stdio server carries no `type`: that is how the agent tells.
+        let stdio = session_new_request(1, "/work", &[test_server()]);
+        assert!(stdio["params"]["mcpServers"][0].get("type").is_none());
+    }
+
+    #[test]
+    fn header_variables_are_filled_in_from_the_environment() {
+        let (servers, problems) = deliverable_servers(
+            &[http_server("Bearer ${LINEAR_TOKEN}")],
+            &http_caps(),
+            |name| (name == "LINEAR_TOKEN").then(|| "secret".to_owned()),
+        );
+        assert_eq!(servers, vec![http_server("Bearer secret")]);
+        assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn a_missing_variable_leaves_the_server_out_and_names_it() {
+        let (servers, problems) = deliverable_servers(
+            &[http_server("Bearer ${LINEAR_TOKEN}"), test_server()],
+            &http_caps(),
+            |_| None,
+        );
+        assert_eq!(servers, vec![test_server()]);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("linear") && problems[0].contains("${LINEAR_TOKEN}"));
+    }
+
+    #[test]
+    fn an_agent_without_http_is_never_sent_an_http_server() {
+        let (servers, problems) = deliverable_servers(
+            &[http_server("x"), test_server()],
+            &AgentCaps::default(),
+            |_| None,
+        );
+        assert_eq!(servers, vec![test_server()]);
+        assert_eq!(problems.len(), 1);
+    }
+
+    #[test]
+    fn text_that_only_looks_like_a_variable_is_left_alone() {
+        for text in ["$TOKEN", "${}", "${not closed", "${has space}", "100% $ {x}"] {
+            assert_eq!(expand_variables(text, |_| None), Ok(text.to_owned()));
+        }
+        assert_eq!(
+            expand_variables("a${X}b${X}${", |_| Some("1".to_owned())),
+            Ok("a1b1${".to_owned())
         );
     }
 }

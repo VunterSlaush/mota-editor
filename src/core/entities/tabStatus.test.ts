@@ -5,10 +5,12 @@ import {
   type ChatMessage,
   errorMessage,
   infoMessage,
+  linkMessage,
   toolMessage,
   userMessage,
 } from "./message";
-import { hasPendingRequest, tabStatus } from "./tabStatus";
+import type { SubagentRun } from "./subagentRun";
+import { hasPendingRequest, tabIsWorking, tabStatus } from "./tabStatus";
 
 const tab = (messages: readonly ChatMessage[], busy = false, attention = false) => ({
   messages,
@@ -39,6 +41,41 @@ describe("hasPendingRequest", () => {
     expect(hasPendingRequest([cancelled()])).toBe(false);
     expect(hasPendingRequest([assistantMessage("hi")])).toBe(false);
     expect(hasPendingRequest([])).toBe(false);
+  });
+});
+
+describe("work that outlives a turn", () => {
+  const helper = (state: string): SubagentRun => ({
+    sessionId: "child",
+    title: "",
+    description: "",
+    state,
+    canCancel: false,
+    activity: [],
+    startedAt: 1,
+  });
+
+  it("keeps the tab busy while a subagent is still going", () => {
+    const quiet = tab([assistantMessage("I handed that off.")]);
+    expect(tabStatus({ ...quiet, subagents: [helper("running")] })).toBe("busy");
+    expect(tabStatus({ ...quiet, subagents: [helper("idle")] })).toBe("idle");
+  });
+
+  it("asks before closing a tab whose subagent is still going", () => {
+    const quiet = { busy: false, queued: [] };
+    expect(tabIsWorking({ ...quiet, subagents: [helper("running")] })).toBe(true);
+    expect(tabIsWorking({ ...quiet, subagents: [helper("idle")] })).toBe(false);
+  });
+
+  it("asks for the user until the agent's link is dealt with", () => {
+    const link = linkMessage("Sign in", {
+      requestId: "7",
+      elicitationId: "e1",
+      url: "https://example.com",
+    });
+    expect(tabStatus(tab([link]))).toBe("needsInput");
+    const opened = { ...link, link: { ...link.link!, outcome: "opened" as const } };
+    expect(tabStatus(tab([opened]))).toBe("idle");
   });
 });
 

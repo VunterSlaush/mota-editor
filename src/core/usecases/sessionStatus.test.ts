@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { userMessage } from "../entities/message";
 import { newProject } from "../entities/project";
 import type { AgentGateway, AgentTurnEvent } from "../ports/agentGateway";
 import { defaultSettings, projectDefaults } from "../state/appState";
@@ -17,6 +18,9 @@ class FakeGateway implements AgentGateway {
   async cancelTurn() {}
   async respondPermission() {}
   async respondQuestion() {}
+  async respondLink() {}
+  async cancelSubagent() {}
+  async rewindSession() {}
   async endSession() {}
   async warmSession() {}
   async listNativeSessions() {
@@ -41,6 +45,20 @@ function setup() {
   return { store, gateway };
 }
 
+/** A conversation whose second prompt the agent has a cursor for. */
+function twoPrompts(store: Store) {
+  const meta = { sentAt: 1, mode: "agent", permission: "manual" } as const;
+  const first = userMessage("first", [], meta);
+  const second = userMessage("second", [], {
+    ...meta,
+    cursor: { id: "before-second", sessionId: "s1" },
+  });
+  for (const message of [first, second]) {
+    store.dispatch({ type: "chat/messageAppended", tabId: "t1", message });
+  }
+  return { first, second };
+}
+
 describe("SessionStatus", () => {
   it("records the session a warm-up created", () => {
     const { store, gateway } = setup();
@@ -62,6 +80,85 @@ describe("SessionStatus", () => {
     const tab = store.getState().tabs[0];
     expect(tab.sessionStage).toBe("booting");
     expect(tab.messages.at(-1)?.text).toBe("Agent restarted.");
+  });
+
+  it("follows a subagent from announcement to end", () => {
+    const { store, gateway } = setup();
+    const runs = () => store.getState().tabs[0].subagents;
+
+    gateway.emit("t1", {
+      kind: "subagent",
+      patch: { sessionId: "child", title: "Check the docs", state: "running" },
+    });
+    gateway.emit("t1", {
+      kind: "subagentActivity",
+      sessionId: "child",
+      detail: "Reading README.md",
+    });
+    expect(runs()).toMatchObject([
+      { title: "Check the docs", state: "running", activity: ["Reading README.md"] },
+    ]);
+
+    gateway.emit("t1", {
+      kind: "subagent",
+      patch: { sessionId: "child", state: "idle" },
+    });
+    expect(runs()?.[0].endedAt).toBeDefined();
+  });
+
+  it("shows a link once, through to the end of its errand", () => {
+    const { store, gateway } = setup();
+    const link = () => store.getState().tabs[0].messages.at(-1)?.link;
+
+    gateway.emit("t1", {
+      kind: "link",
+      requestId: "7",
+      elicitationId: "e1",
+      message: "Sign in to linear",
+      url: "https://linear.app/oauth",
+    });
+    expect(link()).toEqual({
+      requestId: "7",
+      elicitationId: "e1",
+      url: "https://linear.app/oauth",
+    });
+
+    gateway.emit("t1", { kind: "linkCompleted", elicitationId: "e1" });
+    expect(link()?.outcome).toBe("completed");
+  });
+
+  it("retires a link the agent stopped waiting for", () => {
+    const { store, gateway } = setup();
+    gateway.emit("t1", {
+      kind: "link",
+      requestId: "7",
+      elicitationId: "e1",
+      message: "Sign in to linear",
+      url: "https://linear.app/oauth",
+    });
+    gateway.emit("t1", { kind: "linkWithdrawn", requestId: "7" });
+
+    expect(store.getState().tabs[0].messages.at(-1)?.link?.outcome).toBe("withdrawn");
+  });
+
+  it("follows the agent back when it rewinds by itself", () => {
+    const { store, gateway } = setup();
+    const { first, second } = twoPrompts(store);
+
+    gateway.emit("t1", { kind: "rewound", cursorId: "unknown" });
+    expect(store.getState().tabs[0].messages).toEqual([first, second]);
+
+    gateway.emit("t1", { kind: "rewound", cursorId: "before-second" });
+    expect(store.getState().tabs[0].messages).toEqual([first]);
+  });
+
+  it("stops offering a cursor the agent took back between turns", () => {
+    const { store, gateway } = setup();
+    twoPrompts(store);
+
+    gateway.emit("t1", { kind: "cursor", cursorId: "before-second", rewindable: false });
+
+    expect(store.getState().tabs[0].messages[1].turn?.cursor).toBeUndefined();
   });
 
   it("ignores events for a tab that is already closed", () => {

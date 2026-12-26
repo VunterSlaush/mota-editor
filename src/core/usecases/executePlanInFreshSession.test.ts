@@ -42,6 +42,9 @@ class RecordingGateway implements AgentGateway {
   async cancelTurn(tabId: string): Promise<void> {
     this.cancelled.push(tabId);
   }
+  async respondLink(): Promise<void> {}
+  async cancelSubagent(): Promise<void> {}
+  async rewindSession(): Promise<void> {}
   async endSession(tabId: string): Promise<void> {
     this.endedSessions.push(tabId);
   }

@@ -95,6 +95,9 @@ class FakeGateway implements AgentGateway {
   async cancelTurn() {}
   async respondPermission() {}
   async respondQuestion() {}
+  async respondLink() {}
+  async cancelSubagent() {}
+  async rewindSession() {}
   async endSession(tabId: string) {
     this.ended.push(tabId);
   }

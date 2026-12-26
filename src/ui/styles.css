@@ -3146,6 +3146,54 @@ body {
   color: var(--error);
 }
 
+/* Going back to before a message — see RewindDialog.tsx. */
+.rewind-dialog {
+  width: 480px;
+}
+
+.rewind-dialog__scopes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.rewind-dialog__scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rewind-dialog__files {
+  margin-top: 10px;
+}
+
+.rewind-dialog__files-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.rewind-dialog__files .confirm-dialog__detail {
+  max-height: 20vh;
+  overflow-wrap: anywhere;
+}
+
+.rewind-dialog__files + .confirm-dialog__message,
+.rewind-dialog__problem {
+  margin: 10px 0 0;
+}
+
+.rewind-dialog__problem {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--error);
+}
+
 .branch-picker {
   width: 420px;
   max-width: 90vw;
@@ -4406,6 +4454,98 @@ body {
   padding: 12px;
 }
 
+/* One tab's agent in the runs panel, its helpers indented below. */
+.run {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.run:last-child {
+  border-bottom: none;
+}
+
+.run__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.run__headline,
+.run__child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.run__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run__summary:hover .run__label {
+  text-decoration: underline;
+}
+
+.run__elapsed {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.run__activity,
+.run__facts {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.run__activity {
+  color: var(--text);
+  opacity: 0.8;
+}
+
+.run .tab__dot--idle {
+  background: var(--border);
+}
+
+.run__child {
+  margin: 6px 0 0 16px;
+  font-size: 12px;
+}
+
+.run__child--ended {
+  opacity: 0.6;
+}
+
+.run__child-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.run__child-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .worktrees__icon {
   flex: none;
   display: inline-flex;
@@ -4634,6 +4774,61 @@ body {
   margin-top: 8px;
   font-size: 12px;
   color: var(--text-dim);
+}
+
+/* ---- A link the agent wants opened (LinkCard) ---- */
+.link-card__site {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+/* The whole address, however long: cutting it is how a bad one hides. */
+.link-card__address {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-dim);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.link-card__warning {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--warning);
+}
+
+.link-card__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.link-card__open,
+.link-card__decline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.link-card__open {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
 }
 
 /* ---- Command palette ---- */
@@ -5379,6 +5574,43 @@ body {
 .msg__turn-toggle:hover,
 .msg__turn-toggle[aria-expanded="true"] {
   color: var(--text);
+}
+
+/* Beside the details icon; quiet until the bubble has the pointer. */
+.msg__rewind {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: inline-flex;
+  padding: 1px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--text-dim);
+  opacity: 0;
+}
+
+.msg:hover .msg__rewind,
+.msg__rewind:focus-visible {
+  opacity: 1;
+}
+
+.msg__rewind:hover {
+  color: var(--text);
+}
+
+.msg__undo {
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.msg__undo:hover {
+  text-decoration: underline;
 }
 
 .msg__turn-details {

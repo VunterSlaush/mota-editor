@@ -1,4 +1,5 @@
 import {
+  ArrowCounterClockwise,
   ArrowDown,
   ArrowUp,
   CaretDown,
@@ -23,6 +24,7 @@ import {
 } from "react";
 import type { PermissionPolicy } from "../../core/entities/agentSettings";
 import { permissionOptionHint } from "../../core/entities/approval";
+import { formatCost } from "../../core/entities/cost";
 import { formatElapsed } from "../../core/entities/duration";
 import {
   AUTH_REQUIRED_CONTEXT,
@@ -38,6 +40,7 @@ import { groupToolRuns, segmentQuietRuns } from "../../core/entities/toolRun";
 import type { FreshSessionSpec } from "../../core/usecases/executePlanInFreshSession";
 import { fileName } from "../fileName";
 import { CommandText } from "./CommandText";
+import { LinkCard } from "./LinkCard";
 import { Markdown } from "./MarkdownLite";
 import { PlanHandoff } from "./PlanHandoff";
 import { QuestionCard } from "./QuestionCard";
@@ -75,6 +78,13 @@ interface Props {
   verbose: boolean;
   onRespondPermission: (requestId: string, optionId: string) => void;
   onAnswerQuestion: (requestId: string, answers: Record<string, string>) => void;
+  /** Stable identity, like the two above. */
+  onRespondLink: (requestId: string, action: "accept" | "decline") => void;
+  /** Go back to before a prompt. Stable identity; absent while the tab
+   *  has work in flight, which going back would pull the rug from. */
+  onRewind?: (message: ChatMessage) => void;
+  /** Take back a restore of the files. As above. */
+  onUndoRestore?: (checkpoint: string) => void;
   onShowPlan: () => void;
   /** The tab's own settings, where a plan card's handoff pickers start. */
   provider: ProviderId;
@@ -115,6 +125,9 @@ export function MessageList({
   verbose,
   onRespondPermission,
   onAnswerQuestion,
+  onRespondLink,
+  onRewind,
+  onUndoRestore,
   onShowPlan,
   provider,
   permission,
@@ -186,6 +199,8 @@ export function MessageList({
   const renderRow = ({ message: m, count, detail, status }: Row) =>
     m.role === "question" ? (
       <QuestionCard key={m.id} message={m} onAnswer={onAnswerQuestion} />
+    ) : m.role === "link" ? (
+      <LinkCard key={m.id} message={m} onRespond={onRespondLink} />
     ) : m.role === "approval" ? (
       <ApprovalCard
         key={m.id}
@@ -214,6 +229,8 @@ export function MessageList({
         streaming={m.id === streamingId}
         onRetry={!busy && m.role === "error" && m.id === last?.id ? onRetry : undefined}
         onSignIn={onSignIn}
+        onRewind={canGoBackTo(m) ? onRewind : undefined}
+        onUndoRestore={m.undoCheckpoint ? onUndoRestore : undefined}
         onOpenFile={onOpenFile}
         onShowAgentDiff={onShowAgentDiff}
         onReadTerminal={onReadTerminal}
@@ -330,6 +347,11 @@ function findToolCall(
     if (call?.toolCallId === toolCallId) return call;
   }
   return undefined;
+}
+
+/** Whether anything was saved to go back to when this was sent. */
+function canGoBackTo(message: ChatMessage): boolean {
+  return Boolean(message.turn?.checkpoint ?? message.turn?.cursor);
 }
 
 /** The most recent thing the user asked, whatever the agent has said since. */
@@ -571,6 +593,8 @@ const MessageBubble = memo(function MessageBubble({
   streaming,
   onRetry,
   onSignIn,
+  onRewind,
+  onUndoRestore,
   onOpenFile,
   onShowAgentDiff,
   onReadTerminal,
@@ -589,6 +613,10 @@ const MessageBubble = memo(function MessageBubble({
   onRetry?: () => void;
   /** Open the provider's login prompt (sign-in failures only). */
   onSignIn?: () => void;
+  /** Set on prompts that can be gone back to, while idle. */
+  onRewind?: (message: ChatMessage) => void;
+  /** Set on rows about restored files, while idle. */
+  onUndoRestore?: (checkpoint: string) => void;
   /** Open a file the agent touched (tool rows). */
   onOpenFile?: (path: string) => void;
   /** Show an agent-reported diff (tool rows). */
@@ -695,13 +723,23 @@ const MessageBubble = memo(function MessageBubble({
   // set) — while it runs, the WorkingIndicator already shows elapsed.
   const turn = message.role === "user" ? message.turn : undefined;
   const turnDone = turn?.durationMs !== undefined;
+  const { undoCheckpoint } = message;
   return (
     <div
-      className={`msg msg--${message.role} ${turnDone ? "msg--has-turn" : ""}`}
+      className={`msg msg--${message.role} ${turnDone || onRewind ? "msg--has-turn" : ""}`}
       ref={innerRef}
     >
       <div className="msg__text">
         <CommandText text={message.text} commands={commands} />
+        {onUndoRestore && undoCheckpoint && (
+          <button
+            type="button"
+            className="msg__undo"
+            onClick={() => onUndoRestore(undoCheckpoint)}
+          >
+            Undo
+          </button>
+        )}
       </div>
       {message.attachments && message.attachments.length > 0 && (
         <div className="msg__attachments">
@@ -711,6 +749,17 @@ const MessageBubble = memo(function MessageBubble({
             </span>
           ))}
         </div>
+      )}
+      {onRewind && (
+        <button
+          type="button"
+          className="msg__rewind"
+          aria-label="Rewind to before this message"
+          title="Rewind to before this message"
+          onClick={() => onRewind(message)}
+        >
+          <ArrowCounterClockwise size={12} weight="bold" />
+        </button>
       )}
       {turnDone && turn && (
         <>
@@ -745,6 +794,7 @@ function TurnDetails({ turn }: { turn: TurnMeta }) {
           {formatTokens(turn.tokens)} tokens
         </span>
       )}
+      {turn.cost && <span>{formatCost(turn.cost)} at list price</span>}
       <span>model {turn.model ?? "default"}</span>
       <span>effort {turn.effort ?? "default"}</span>
       <span>{turn.mode}</span>

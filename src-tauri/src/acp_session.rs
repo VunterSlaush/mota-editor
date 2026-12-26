@@ -36,6 +36,14 @@ pub enum AcpStartError {
     Failed(String),
 }
 
+impl AcpStartError {
+    fn into_message(self) -> String {
+        match self {
+            Self::Unavailable(message) | Self::Failed(message) => message,
+        }
+    }
+}
+
 /// A session id worth trying to restore after its process died.
 struct RecoveredSession {
     provider_id: String,
@@ -66,6 +74,58 @@ pub struct AcpSessions {
     resets: Mutex<HashMap<String, u64>>,
 }
 
+/// The sessions an agent delegated work to, by id, with the name each goes
+/// by. The agent announces a child before sending anything else for it,
+/// which is what makes "is this a child?" answerable by looking here.
+#[derive(Default)]
+struct Children(HashMap<String, String>);
+
+impl Children {
+    /// Sort one batch of updates by whose they are. A child's arrive on
+    /// the same wire as the tab's own, and only the gist of them is for
+    /// this tab.
+    fn attribute(&mut self, session_id: Option<&str>, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+        let events = match session_id {
+            Some(id) if self.0.contains_key(id) => acp::child_events(id, events),
+            _ => events,
+        };
+        for event in &events {
+            if let AgentEvent::SubagentUpdated { session_id, title, .. } = event {
+                let name = self.0.entry(session_id.clone()).or_default();
+                if let Some(title) = title {
+                    name.clone_from(title);
+                }
+            }
+        }
+        events
+    }
+
+    /// Say who is asking when it is not the tab's own agent.
+    fn attributed_title(&self, session_id: Option<&str>, title: String) -> String {
+        match session_id.and_then(|id| self.0.get(id)) {
+            Some(name) if name.is_empty() => format!("Subagent: {title}"),
+            Some(name) => format!("{name}: {title}"),
+            None => title,
+        }
+    }
+
+    /// Forget every child, with the news that nobody knows any more what
+    /// each was doing: they lived in the agent process that just ended.
+    fn lose_all(&mut self) -> Vec<AgentEvent> {
+        self.0
+            .drain()
+            .map(|(session_id, _)| AgentEvent::SubagentUpdated {
+                session_id,
+                title: None,
+                description: None,
+                state: Some("unknown".to_owned()),
+                problem: None,
+                can_cancel: Some(false),
+            })
+            .collect()
+    }
+}
+
 pub struct AcpSession {
     provider_id: String,
     /// The project folder — the confinement root for the agent's
@@ -92,6 +152,11 @@ pub struct AcpSession {
     /// Separate from permissions: the two are cancelled with different
     /// response shapes.
     pending_questions: Mutex<Vec<i64>>,
+    /// Links the agent asked the user to open. Kept out of the way of
+    /// `cancel_turn`: signing in to a tool server belongs to the session,
+    /// and stopping one turn must not call it off.
+    pending_links: Mutex<Vec<i64>>,
+    children: Mutex<Children>,
     /// Request id of the in-flight `session/prompt`, for the cancel
     /// watchdog: a cancelled turn whose response never arrives must not
     /// leave the tab stuck busy forever.
@@ -281,6 +346,19 @@ impl AcpSession {
         } else {
             format!("{message}\n--- agent stderr ---\n{tail}")
         }
+    }
+
+    /// The tool servers this agent can be given, and why any were left
+    /// out. Worked out each time rather than stored: a filled-in header is
+    /// a secret, and this struct outlives the one message that needs it.
+    fn deliverable_servers(&self) -> (Vec<acp::McpServer>, Vec<String>) {
+        acp::deliverable_servers(&self.mcp_servers, &self.caps(), |name| {
+            std::env::var(name).ok()
+        })
+    }
+
+    fn children(&self) -> std::sync::MutexGuard<'_, Children> {
+        self.children.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn sid(&self) -> String {
@@ -639,6 +717,96 @@ pub async fn respond_question(
         .await
 }
 
+/// The user's answer to a link the agent asked them to open. "accept"
+/// means they agreed to open it, not that anything got done there.
+pub async fn respond_link(
+    sessions: &AcpSessions,
+    tab_id: &str,
+    request_id: &str,
+    action: LinkAction,
+) -> Result<(), String> {
+    let session = sessions
+        .get(tab_id)
+        .ok_or_else(|| "No active agent session for this tab.".to_owned())?;
+    let id: i64 = request_id
+        .parse()
+        .map_err(|_| format!("Invalid link request id: {request_id}"))?;
+    session
+        .pending_links
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|pending| *pending != id);
+    let response = match action {
+        LinkAction::Accept => acp::link_accepted_response(id),
+        LinkAction::Decline => acp::elicitation_declined_response(id),
+    };
+    session.write_message(&response).await
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkAction {
+    Accept,
+    Decline,
+}
+
+/// Stop one child session. The tab's own turn carries on and hears from
+/// the agent what became of the work it handed out.
+pub async fn cancel_subagent(
+    sessions: &AcpSessions,
+    tab_id: &str,
+    child_id: &str,
+) -> Result<(), String> {
+    let session = sessions
+        .get(tab_id)
+        .ok_or_else(|| "No active agent session for this tab.".to_owned())?;
+    if !session.children().0.contains_key(child_id) {
+        return Err("That subagent is no longer running.".to_owned());
+    }
+    session.write_message(&acp::cancel_notification(child_id)).await
+}
+
+/// Drop the tab's conversation from a cursor on. The session stays the
+/// same one; the files are not involved.
+pub async fn rewind(
+    app: AppHandle,
+    sessions: &AcpSessions,
+    tab_id: &str,
+    provider_id: &str,
+    spec: &SessionSpec,
+    cursor_id: &str,
+) -> Result<(), String> {
+    let session = ensure_session(&app, sessions, tab_id, provider_id, spec)
+        .await
+        .map_err(AcpStartError::into_message)?;
+    // Rewinding cancels whatever is running, and nothing here would tell
+    // the waiting turn why it ended.
+    if !ends_within(&session.turn_active, CANCEL_GRACE + Duration::from_secs(1)).await {
+        return Err("Stop the running turn first.".to_owned());
+    }
+    let id = session.request_id();
+    session
+        .call_with_timeout(
+            acp::session_rewind_request(id, &session.sid(), cursor_id),
+            id,
+            REWIND_TIMEOUT,
+        )
+        .await
+        .map(|_| ())
+}
+
+/// Whether the turn is over, or gets there in time. One that was just
+/// stopped takes a moment to wind down, and the app calls the tab idle
+/// from the click.
+async fn ends_within(turn_active: &AtomicBool, limit: Duration) -> bool {
+    let over = async {
+        while turn_active.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(limit, over).await.is_ok()
+}
+
 /// Start (or reuse) a tab's session without running a turn — called on
 /// app start and whenever provider/model changes, so the handshake cost
 /// is paid in the background instead of on the user's first message.
@@ -749,6 +917,11 @@ async fn ensure_session(
         emit_stage(app, tab_id, "ready"); // never leave the chip stuck
     })?;
     discard_if_reset(app, sessions, tab_id, &session, mark)?;
+    // Told once per agent process, which is once per change the user made.
+    let (servers, left_out) = session.deliverable_servers();
+    for message in left_out {
+        runner::emit(app, tab_id, &AgentEvent::Notice { message });
+    }
 
     // Recovery: when the previous process died — or was retired by a
     // model/effort reconfigure — with a conversation in it, try to reload
@@ -763,7 +936,7 @@ async fn ensure_session(
             // whole-conversation replay — which recovery mutes anyway
             // (the transcript never left the screen). Cheap path first,
             // full reload as the fallback.
-            let restored = if try_resume(&session, &old_id, spec).await {
+            let restored = if try_resume(&session, &old_id, project_path).await {
                 Ok(())
             } else if caps.load_session {
                 let id = session.request_id();
@@ -773,7 +946,7 @@ async fn ensure_session(
                 session.replaying.store(true, Ordering::SeqCst);
                 let loaded = session
                     .call_with_timeout(
-                        acp::session_load_request(id, &old_id, project_path, mcp_servers),
+                        acp::session_load_request(id, &old_id, project_path, &servers),
                         id,
                         LOAD_TIMEOUT,
                     )
@@ -832,7 +1005,7 @@ async fn ensure_session(
     let new_id = session.request_id();
     let new_result = session
         .call_with_timeout(
-            acp::session_new_request(new_id, project_path, mcp_servers),
+            acp::session_new_request(new_id, project_path, &servers),
             new_id,
             HANDSHAKE_TIMEOUT,
         )
@@ -941,6 +1114,8 @@ async fn boot_agent(
         pending: Mutex::new(HashMap::new()),
         pending_permissions: Mutex::new(Vec::new()),
         pending_questions: Mutex::new(Vec::new()),
+        pending_links: Mutex::new(Vec::new()),
+        children: Mutex::new(Children::default()),
         current_turn: Mutex::new(None),
         bypass: AtomicBool::new(false),
         auto: AtomicBool::new(false),
@@ -1086,6 +1261,7 @@ fn spawn_stderr_reader(
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180); // replays the whole conversation
 const RESUME_TIMEOUT: Duration = Duration::from_secs(30); // attaches without a replay
+const REWIND_TIMEOUT: Duration = Duration::from_secs(60); // the agent restarts itself at the cursor
 
 /// The agent's own saved sessions for this project (native history).
 ///
@@ -1139,15 +1315,16 @@ async fn list_sessions_via(
 async fn try_resume(
     session: &Arc<AcpSession>,
     session_id: &str,
-    spec: &SessionSpec,
+    project_path: &str,
 ) -> bool {
     if !session.caps().session_resume {
         return false;
     }
+    let (servers, _) = session.deliverable_servers();
     let id = session.request_id();
     session
         .call_with_timeout(
-            acp::session_resume_request(id, session_id, &spec.project_path, &spec.mcp_servers),
+            acp::session_resume_request(id, session_id, project_path, &servers),
             id,
             RESUME_TIMEOUT,
         )
@@ -1180,13 +1357,11 @@ pub async fn load_native_session(
     }
     let session = ensure_session(&app, sessions, tab_id, provider_id, spec)
         .await
-        .map_err(|e| match e {
-            AcpStartError::Unavailable(m) | AcpStartError::Failed(m) => m,
-        })?;
+        .map_err(AcpStartError::into_message)?;
     // `prefer_resume` is only set when the caller has a transcript of
     // its own to show — resume skips the replay, so without one the
     // conversation would come back as a blank screen.
-    if prefer_resume && try_resume(&session, session_id, spec).await {
+    if prefer_resume && try_resume(&session, session_id, &spec.project_path).await {
         session.has_conversation.store(true, Ordering::SeqCst);
         adopt_session(&app, tab_id, &session, session_id.to_owned());
         sessions.record_recovery(tab_id, provider_id, session_id);
@@ -1195,10 +1370,11 @@ pub async fn load_native_session(
     if !session.caps().load_session {
         return Err("This agent cannot resume saved sessions.".to_owned());
     }
+    let (servers, _) = session.deliverable_servers();
     let id = session.request_id();
     session
         .call_with_timeout(
-            acp::session_load_request(id, session_id, &spec.project_path, &spec.mcp_servers),
+            acp::session_load_request(id, session_id, &spec.project_path, &servers),
             id,
             LOAD_TIMEOUT,
         )
@@ -1515,6 +1691,26 @@ fn spawn_reader(
                 },
             );
         }
+        // Without this the runs view would show delegated work as still
+        // under way for as long as the tab lives.
+        let lost = session.children().lose_all();
+        for event in lost {
+            runner::emit(&app, &tab_id, &event);
+        }
+        // Nor may a link go on looking as if someone were waiting for it.
+        let links: Vec<i64> = session
+            .pending_links
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        for id in links {
+            runner::emit(
+                &app,
+                &tab_id,
+                &AgentEvent::LinkWithdrawn { request_id: id.to_string() },
+            );
+        }
         session.shutdown();
         // Evict too: a shut-down session left in the map would be handed
         // to the next caller (history list, next turn) and can only fail
@@ -1532,6 +1728,7 @@ async fn handle_line(app: &AppHandle, tab_id: &str, session: &Arc<AcpSession>, l
         }
         Some(acp::Incoming::PermissionRequest {
             id,
+            session_id,
             title,
             options,
             plan_markdown,
@@ -1583,7 +1780,7 @@ async fn handle_line(app: &AppHandle, tab_id: &str, session: &Arc<AcpSession>, l
                 tab_id,
                 &AgentEvent::PermissionRequested {
                     request_id: id.to_string(),
-                    title,
+                    title: session.children().attributed_title(session_id.as_deref(), title),
                     options,
                     plan_markdown,
                     plan_file_path,
@@ -1612,6 +1809,46 @@ async fn handle_line(app: &AppHandle, tab_id: &str, session: &Arc<AcpSession>, l
                 },
             );
         }
+        Some(acp::Incoming::LinkRequest { id, elicitation_id, message, url }) => {
+            // Bypass does not answer this either, and nothing is fetched
+            // ahead of the user: opening a page is theirs to agree to.
+            session
+                .pending_links
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(id);
+            runner::emit(
+                app,
+                tab_id,
+                &AgentEvent::LinkRequested {
+                    request_id: id.to_string(),
+                    elicitation_id,
+                    message,
+                    url,
+                },
+            );
+        }
+        Some(acp::Incoming::RequestCancelled { id }) => {
+            // Only links: approvals and questions already come down with
+            // the turn they belong to, and a link belongs to no turn.
+            let was_link = {
+                let mut links =
+                    session.pending_links.lock().unwrap_or_else(PoisonError::into_inner);
+                let before = links.len();
+                links.retain(|pending| *pending != id);
+                links.len() < before
+            };
+            if was_link {
+                let _ = session
+                    .write_message(&acp::elicitation_cancelled_response(id))
+                    .await;
+                runner::emit(
+                    app,
+                    tab_id,
+                    &AgentEvent::LinkWithdrawn { request_id: id.to_string() },
+                );
+            }
+        }
         Some(acp::Incoming::UnanswerablePermission { id, title }) => {
             // Nothing to offer the user, so nothing they could ever
             // answer. Cancelling frees the agent — and the turn with it —
@@ -1637,7 +1874,8 @@ async fn handle_line(app: &AppHandle, tab_id: &str, session: &Arc<AcpSession>, l
                 .write_message(&acp::elicitation_declined_response(id))
                 .await;
         }
-        Some(acp::Incoming::Updates(events)) => {
+        Some(acp::Incoming::Updates { session_id, events }) => {
+            let events = session.children().attribute(session_id.as_deref(), events);
             // A crash-recovery replay restores agent memory, not the
             // chat — the transcript on screen never went anywhere.
             if session.replaying.load(Ordering::SeqCst) {
@@ -1717,6 +1955,17 @@ async fn handle_line(app: &AppHandle, tab_id: &str, session: &Arc<AcpSession>, l
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_turn_just_stopped_is_waited_for_but_not_for_ever() {
+        let winding_down = AtomicBool::new(true);
+        let (over, ()) = tokio::join!(ends_within(&winding_down, Duration::from_secs(5)), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            winding_down.store(false, Ordering::SeqCst);
+        });
+        assert!(over);
+        assert!(!ends_within(&AtomicBool::new(true), Duration::from_millis(20)).await);
+    }
+
     fn shape<'a>(
         provider_id: &'a str,
         model: Option<&'a str>,
@@ -1787,5 +2036,67 @@ mod tests {
             ),
             "a provider change"
         );
+    }
+
+    fn announced(session_id: &str, title: Option<&str>) -> AgentEvent {
+        AgentEvent::SubagentUpdated {
+            session_id: session_id.to_owned(),
+            title: title.map(str::to_owned),
+            description: None,
+            state: Some("running".to_owned()),
+            problem: None,
+            can_cancel: None,
+        }
+    }
+
+    fn said(text: &str) -> AgentEvent {
+        AgentEvent::AssistantDelta { text: text.to_owned() }
+    }
+
+    #[test]
+    fn a_childs_words_never_reach_the_parents_chat() {
+        let mut children = Children::default();
+        // Before it is announced nothing marks it as a child, and a
+        // session being loaded reports under an id the tab has yet to
+        // adopt — so an unknown id has to pass.
+        assert_eq!(children.attribute(Some("loading"), vec![said("hi")]), vec![said("hi")]);
+
+        children.attribute(Some("parent"), vec![announced("child", Some("Tests"))]);
+        assert_eq!(children.attribute(Some("child"), vec![said("psst")]), vec![]);
+        assert_eq!(children.attribute(Some("parent"), vec![said("hi")]), vec![said("hi")]);
+    }
+
+    #[test]
+    fn a_child_of_a_child_is_a_child_too() {
+        let mut children = Children::default();
+        children.attribute(Some("parent"), vec![announced("child", None)]);
+        let passed = children.attribute(Some("child"), vec![announced("grandchild", None)]);
+        assert_eq!(passed, vec![announced("grandchild", None)]);
+        assert_eq!(children.attribute(Some("grandchild"), vec![said("psst")]), vec![]);
+    }
+
+    #[test]
+    fn an_approval_says_which_child_is_asking() {
+        let mut children = Children::default();
+        children.attribute(None, vec![announced("a", Some("Tests")), announced("b", None)]);
+        // A patch without a title keeps the name it had.
+        children.attribute(None, vec![announced("a", None)]);
+        let title = |id| children.attributed_title(Some(id), "Run npm test".to_owned());
+        assert_eq!(title("a"), "Tests: Run npm test");
+        assert_eq!(title("b"), "Subagent: Run npm test");
+        assert_eq!(title("parent"), "Run npm test");
+    }
+
+    #[test]
+    fn children_are_lost_with_the_process_they_ran_in() {
+        let mut children = Children::default();
+        children.attribute(None, vec![announced("child", Some("Tests"))]);
+        let lost = children.lose_all();
+        assert!(matches!(
+            &lost[..],
+            [AgentEvent::SubagentUpdated { session_id, state: Some(state), .. }]
+                if session_id == "child" && state == "unknown"
+        ));
+        assert!(children.lose_all().is_empty());
     }
 }

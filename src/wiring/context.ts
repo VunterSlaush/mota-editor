@@ -4,6 +4,7 @@ import {
   DemoAppBadge,
   DemoBillingStore,
   DemoBoundarySuggestions,
+  DemoCheckpoints,
   DemoCommandCatalog,
   DemoExtensionHost,
   DemoFilePicker,
@@ -28,6 +29,7 @@ import { TauriAgentGateway } from "../adapters/tauri/tauriAgentGateway";
 import { TauriAppBadge } from "../adapters/tauri/tauriAppBadge";
 import { TauriBillingStore } from "../adapters/tauri/tauriBillingStore";
 import { TauriBoundarySuggestions } from "../adapters/tauri/tauriBoundarySuggestions";
+import { TauriCheckpoints } from "../adapters/tauri/tauriCheckpoints";
 import { TauriCommandCatalog } from "../adapters/tauri/tauriCommandCatalog";
 import { TauriExtensionHost } from "../adapters/tauri/tauriExtensionHost";
 import { TauriFilePicker } from "../adapters/tauri/tauriFilePicker";
@@ -57,6 +59,7 @@ import type { ZoomPort } from "../core/ports/zoomPort";
 import { Store } from "../core/state/store";
 import { ApplyCommandConfig } from "../core/usecases/applyCommandConfig";
 import { ApplyPendingSpec, DiscardPendingSpec } from "../core/usecases/applyPendingSpec";
+import { CancelSubagent } from "../core/usecases/cancelSubagent";
 import { CancelTurn } from "../core/usecases/cancelTurn";
 import { CloseProject } from "../core/usecases/closeProject";
 import { DiscoverModels } from "../core/usecases/discoverModels";
@@ -75,8 +78,10 @@ import { ManageExtensions } from "../core/usecases/manageExtensions";
 import { OpenProject } from "../core/usecases/openProject";
 import { QuitApp } from "../core/usecases/quitApp";
 import { ReorderTabs } from "../core/usecases/reorderTabs";
+import { RespondLink } from "../core/usecases/respondLink";
 import { RespondPermission, RespondQuestion } from "../core/usecases/respondPermission";
 import { RestoreWorkspace } from "../core/usecases/restoreWorkspace";
+import { Rewind } from "../core/usecases/rewind";
 import { RunExtensionCommand } from "../core/usecases/runExtensionCommand";
 import { ScopeMcpServer } from "../core/usecases/scopeMcpServer";
 import { ScopeWorktreeProvisioning } from "../core/usecases/scopeWorktreeProvisioning";
@@ -142,6 +147,10 @@ export interface AppContext {
   readonly cancelTurn: CancelTurn;
   readonly respondPermission: RespondPermission;
   readonly respondQuestion: RespondQuestion;
+  readonly respondLink: RespondLink;
+  readonly cancelSubagent: CancelSubagent;
+  /** Back to before a prompt: files, conversation, or both. */
+  readonly rewind: Rewind;
   /** Hands a plan card's plan to a fresh session on a model the user picks. */
   readonly executePlanInFreshSession: ExecutePlanInFreshSession;
   readonly listCommands: ListCommands;
@@ -202,6 +211,7 @@ export function createAppContext(): AppContext {
     : new DemoWorktreeProvisioning();
   const extensionHost = inTauri ? new TauriExtensionHost() : new DemoExtensionHost();
   const windowPort = inTauri ? new TauriWindow() : new DemoWindow();
+  const checkpoints = inTauri ? new TauriCheckpoints() : new DemoCheckpoints();
   const newId = () => crypto.randomUUID();
 
   // Session-level events (warm-up stages, agent mode switches) arrive
@@ -253,6 +263,7 @@ export function createAppContext(): AppContext {
     newId,
     runExtensionCommand,
     listSubagents,
+    checkpoints,
   );
   runExtensionCommand.connectTurnStarter((tabId, prompt) =>
     sendPrompt.execute(tabId, prompt),
@@ -316,6 +327,11 @@ export function createAppContext(): AppContext {
     cancelTurn: new CancelTurn(store, agentGateway),
     respondPermission: new RespondPermission(store, agentGateway, workspaceStore),
     respondQuestion: new RespondQuestion(store, agentGateway),
+    respondLink: new RespondLink(store, agentGateway),
+    cancelSubagent: new CancelSubagent(store, agentGateway),
+    rewind: new Rewind(store, agentGateway, checkpoints, (tabId) =>
+      sendPrompt.saveTranscript(tabId),
+    ),
     // Same knot as the extension turn starter above: the handoff needs a
     // turn started, and SendPrompt exists by here.
     executePlanInFreshSession: new ExecutePlanInFreshSession(

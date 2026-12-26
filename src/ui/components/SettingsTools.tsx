@@ -1,10 +1,16 @@
 import { Gauge, Plus, Trash } from "@phosphor-icons/react";
 import { useState } from "react";
 import {
+  exposedSecrets,
+  formatHeaders,
   isEnabledFor,
   isEnabledForProject,
   isRunnable,
   type McpServerConfig,
+  type McpTransport,
+  parseHeaders,
+  type StdioServerSpec,
+  serverSpec,
   withProviderToggled,
 } from "../../core/entities/mcpServer";
 import { tabLabel } from "../../core/entities/project";
@@ -44,18 +50,13 @@ export function SettingsTools({
 
   const measureAll = async () => {
     setMeasuring(true);
-    const runnable = servers.filter(isRunnable);
     const results = await Promise.all(
-      runnable.map((server) =>
-        mcpProbe
-          .probe({
-            name: server.name,
-            command: server.command,
-            args: server.args,
-            env: server.env,
-          })
-          .then((result) => [server.id, result] as const),
-      ),
+      servers.filter(isRunnable).flatMap((server) => {
+        const spec = serverSpec(server);
+        return isLaunched(spec)
+          ? [mcpProbe.probe(spec).then((result) => [server.id, result] as const)]
+          : [];
+      }),
     );
     setMeasured(Object.fromEntries(results));
     setMeasuring(false);
@@ -92,10 +93,11 @@ export function SettingsTools({
       <p className="settings-section__hint">
         Every enabled server's tool definitions sit in the cached prefix of every request
         for the whole session — a fixed cost whether or not the agent uses them. Measuring
-        starts each server briefly to ask what it offers.
+        starts each server briefly to ask what it offers. Remote servers are not measured:
+        what they offer depends on the account the agent signs in with.
       </p>
 
-      {servers.length > 0 && (
+      {servers.some((server) => server.transport !== "http") && (
         <button
           type="button"
           className="tool-add"
@@ -117,20 +119,42 @@ export function SettingsTools({
               value={server.name}
               onChange={(e) => update(server.id, { name: e.target.value })}
             />
-            <input
+            <select
               className="settings-input"
-              placeholder="Command (e.g. npx)"
-              value={server.command}
-              onChange={(e) => update(server.id, { command: e.target.value })}
-            />
-            <input
-              className="settings-input"
-              placeholder="Arguments, space separated"
-              value={server.args.join(" ")}
+              aria-label="How the agent reaches it"
+              value={server.transport ?? "stdio"}
               onChange={(e) =>
-                update(server.id, { args: e.target.value.split(/\s+/).filter(Boolean) })
+                update(server.id, { transport: e.target.value as McpTransport })
               }
-            />
+            >
+              <option value="stdio">Runs on this computer</option>
+              <option value="http">Remote, over HTTP</option>
+            </select>
+            {server.transport === "http" ? (
+              <RemoteFields
+                server={server}
+                onChange={(change) => update(server.id, change)}
+              />
+            ) : (
+              <>
+                <input
+                  className="settings-input"
+                  placeholder="Command (e.g. npx)"
+                  value={server.command}
+                  onChange={(e) => update(server.id, { command: e.target.value })}
+                />
+                <input
+                  className="settings-input"
+                  placeholder="Arguments, space separated"
+                  value={server.args.join(" ")}
+                  onChange={(e) =>
+                    update(server.id, {
+                      args: e.target.value.split(/\s+/).filter(Boolean),
+                    })
+                  }
+                />
+              </>
+            )}
           </div>
           <div className="tool-row__side">
             <div className="tool-row__providers">
@@ -161,7 +185,9 @@ export function SettingsTools({
           </div>
           {!isRunnable(server) && (
             <span className="tool-row__warning">
-              Needs a name and a command before it is sent to any agent.
+              Needs a name and{" "}
+              {server.transport === "http" ? "an http(s) address" : "a command"} before it
+              is sent to any agent.
             </span>
           )}
           <ToolCost result={measured[server.id]} />
@@ -179,6 +205,57 @@ export function SettingsTools({
         <Plus size={14} /> Add a server
       </button>
     </div>
+  );
+}
+
+function isLaunched(spec: ReturnType<typeof serverSpec>): spec is StdioServerSpec {
+  return spec.type === "stdio";
+}
+
+// biome-ignore lint/suspicious/noTemplateCurlyInString: the spelling the user types; the backend fills it in
+const VARIABLE_HINT = "${NAME}";
+const HEADERS_HINT = `Headers, one per line (optional)\nAuthorization: Bearer ${VARIABLE_HINT}`;
+
+/** Where a remote server is, and what to send along. Signing in is the
+ *  agent's job: it asks in the chat when a server wants it. */
+function RemoteFields({
+  server,
+  onChange,
+}: {
+  server: McpServerConfig;
+  onChange: (change: Partial<McpServerConfig>) => void;
+}) {
+  // The text as typed: a half-written line is not a header yet, and
+  // reading it back from the parsed ones would erase it mid-word.
+  const [headers, setHeaders] = useState(() => formatHeaders(server.headers ?? {}));
+  const exposed = exposedSecrets(server);
+  return (
+    <>
+      <input
+        className="settings-input"
+        type="url"
+        placeholder="Address (e.g. https://mcp.linear.app/mcp)"
+        value={server.url ?? ""}
+        onChange={(e) => onChange({ url: e.target.value })}
+      />
+      <textarea
+        className="settings-input"
+        rows={2}
+        spellCheck={false}
+        placeholder={HEADERS_HINT}
+        value={headers}
+        onChange={(e) => {
+          setHeaders(e.target.value);
+          onChange({ headers: parseHeaders(e.target.value) });
+        }}
+      />
+      {exposed.length > 0 && (
+        <span className="tool-row__warning">
+          {exposed.join(", ")} will be saved as plain text. Write {VARIABLE_HINT} instead
+          to read it from your shell's environment.
+        </span>
+      )}
+    </>
   );
 }
 

@@ -149,7 +149,8 @@ fuss": swapping Tauri for Electron would touch `src/adapters/tauri/`,
 1. User hits Enter in `Composer` → `SendPrompt.execute(tabId, prompt)`.
 2. The use case appends the user message, marks the tab busy, and calls
    `AgentGateway.startTurn` with a request DTO (including the provider
-   session id to resume, if any).
+   session id to resume, if any). In between it takes a checkpoint of the
+   project's files, so the prompt can be rewound to (ADR-0026).
 3. `TauriAgentGateway` subscribes to `agent-event` and invokes `start_turn`.
 4. `commands.rs` validates, asks the `Provider` for its `TurnCommand`, and
    `runner.rs` spawns the CLI with `cwd = project folder`.
@@ -158,6 +159,10 @@ fuss": swapping Tauri for Electron would touch `src/adapters/tauri/`,
    into `AppState` by the use case → React re-renders.
 6. On exit, the runner guarantees exactly one `TurnCompleted`; the use case
    records the provider session id and persists the workspace.
+
+Not every event belongs to a turn. `AgentEventRouter` decides who hears
+each one: the running turn, the session's own subscriber (`SessionStatus` —
+warm-up, subagents, links, rewinds), or the agent-initiated lane (ADR-0011).
 
 ## Persistence
 

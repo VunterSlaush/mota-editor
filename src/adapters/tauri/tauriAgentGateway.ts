@@ -7,6 +7,7 @@ import type {
   AgentTurnEvent,
   AgentTurnRequest,
 } from "../../core/ports/agentGateway";
+import { AgentEventRouter } from "./agentEventRouter";
 
 /**
  * Interface adapter — implements the core's AgentGateway port by calling
@@ -28,7 +29,33 @@ interface WireEvent {
         type: "planUpdated";
         entries: { content: string; priority: string; status: string }[];
       }
-    | { type: "usageUpdated"; used: number; size: number }
+    | {
+        type: "usageUpdated";
+        used: number;
+        size: number;
+        cost: { amount: number; currency: string } | null;
+      }
+    | { type: "cursorUpdated"; cursorId: string; rewindable: boolean }
+    | { type: "sessionRewound"; cursorId: string }
+    | {
+        type: "subagentUpdated";
+        sessionId: string;
+        title: string | null;
+        description: string | null;
+        state: string | null;
+        problem: string | null;
+        canCancel: boolean | null;
+      }
+    | { type: "subagentActivity"; sessionId: string; detail: string }
+    | {
+        type: "linkRequested";
+        requestId: string;
+        elicitationId: string;
+        message: string;
+        url: string;
+      }
+    | { type: "linkCompleted"; elicitationId: string }
+    | { type: "linkWithdrawn"; requestId: string }
     | { type: "toolUse"; name: string; detail: string }
     | { type: "toolCall"; id: string; kind: string; title: string; status: string }
     | {
@@ -87,65 +114,24 @@ type WireToolContent =
   | { type: "terminal"; terminalId: string };
 
 export class TauriAgentGateway implements AgentGateway {
-  /**
-   * One process-wide listener routes events to the active handler per
-   * tab. Registering a listener per turn leaked them (a cancelled turn
-   * never saw the `completed` that tore its listener down) and a leaked
-   * one folded every later event twice.
-   */
-  private readonly handlers = new Map<string, (event: AgentTurnEvent) => void>();
-  private sessionHandler: ((tabId: string, event: AgentTurnEvent) => void) | null = null;
-  private agentInitiatedHandler: ((tabId: string, event: AgentTurnEvent) => void) | null =
-    null;
-  /**
-   * Tabs replaying a history session. A replay streams through its own
-   * temporary listener AND this one, so the agent-initiated lane has to
-   * stand down or every replayed message lands in the live chat twice.
-   */
-  private readonly replaying = new Set<string>();
+  private readonly router = new AgentEventRouter();
   private listening: Promise<UnlistenFn> | null = null;
 
   private async ensureListener(): Promise<void> {
-    this.listening ??= listen<WireEvent>("agent-event", ({ payload }) => {
-      const event = toDomainEvent(payload.event);
-      const handler = this.handlers.get(payload.tabId);
-      if (handler) {
-        handler(event);
-        if (event.kind === "completed") this.handlers.delete(payload.tabId);
-        return;
-      }
-      // No turn in flight: session-level events (warm-up stages, mode
-      // switches, notices, the id of the session that just booted) have
-      // their own subscriber — a respawn notice in particular is emitted
-      // by warm-up, which is exactly when no turn is running.
-      if (
-        event.kind === "sessionStage" ||
-        event.kind === "modeChanged" ||
-        event.kind === "notice" ||
-        event.kind === "session"
-      ) {
-        this.sessionHandler?.(payload.tabId, event);
-        return;
-      }
-      // Anything else with no turn of ours in flight is the agent
-      // speaking on its own — a follow-up cycle after a background task
-      // it was watching finished. Dropping it, as this used to, is what
-      // made "I'll check back when CI is done" never arrive.
-      if (!this.replaying.has(payload.tabId)) {
-        this.agentInitiatedHandler?.(payload.tabId, event);
-      }
-    });
+    this.listening ??= listen<WireEvent>("agent-event", ({ payload }) =>
+      this.router.route(payload.tabId, toDomainEvent(payload.event)),
+    );
     await this.listening;
   }
 
   subscribeSessionEvents(onEvent: (tabId: string, event: AgentTurnEvent) => void): void {
-    this.sessionHandler = onEvent;
+    this.router.subscribeSessionEvents(onEvent);
     // Warm-up stages can arrive before any turn ever starts.
     void this.ensureListener();
   }
 
   subscribeAgentInitiated(onEvent: (tabId: string, event: AgentTurnEvent) => void): void {
-    this.agentInitiatedHandler = onEvent;
+    this.router.subscribeAgentInitiated(onEvent);
     // A follow-up can land in any quiet stretch, including before this
     // tab's first turn — the listener has to be up either way.
     void this.ensureListener();
@@ -156,7 +142,7 @@ export class TauriAgentGateway implements AgentGateway {
     onEvent: (event: AgentTurnEvent) => void,
   ): Promise<void> {
     await this.ensureListener();
-    this.handlers.set(request.tabId, onEvent);
+    this.router.turnStarted(request.tabId, onEvent);
 
     try {
       await invoke("start_turn", {
@@ -178,23 +164,13 @@ export class TauriAgentGateway implements AgentGateway {
         },
       });
     } catch (e) {
-      this.handlers.delete(request.tabId);
+      this.router.turnFailedToStart(request.tabId);
       throw e instanceof Error ? e : new Error(String(e));
     }
   }
 
   async cancelTurn(tabId: string): Promise<void> {
-    // Stopping means "stop": whatever the turn still emits while dying
-    // (deltas, tool use) must not fold into the chat after the "Turn
-    // cancelled." notice — but the turn's real `completed` must still
-    // land, or pending approval/question cards stay answerable and busy
-    // teardown never runs. Filter instead of deleting outright.
-    const original = this.handlers.get(tabId);
-    if (original) {
-      this.handlers.set(tabId, (event) => {
-        if (event.kind === "completed") original(event);
-      });
-    }
+    this.router.turnStopped(tabId);
     await invoke("cancel_turn", { tabId });
   }
 
@@ -212,6 +188,35 @@ export class TauriAgentGateway implements AgentGateway {
     answers: Readonly<Record<string, string>>,
   ): Promise<void> {
     await invoke("respond_question", { tabId, requestId, answers });
+  }
+
+  async respondLink(
+    tabId: string,
+    requestId: string,
+    action: "accept" | "decline",
+  ): Promise<void> {
+    await invoke("respond_link", { tabId, requestId, action });
+  }
+
+  async cancelSubagent(tabId: string, sessionId: string): Promise<void> {
+    await invoke("cancel_subagent", { tabId, sessionId });
+  }
+
+  async rewindSession(
+    request: Parameters<AgentGateway["rewindSession"]>[0],
+  ): Promise<void> {
+    await invoke("rewind_session", {
+      args: {
+        tabId: request.tabId,
+        providerId: request.provider,
+        projectPath: request.projectPath,
+        model: request.model ?? null,
+        effort: request.effort ?? null,
+        mcpServers: toWireServers(request.mcpServers),
+        subtask: request.subtask ?? null,
+        cursorId: request.cursorId,
+      },
+    });
   }
 
   async endSession(tabId: string): Promise<void> {
@@ -285,12 +290,7 @@ export class TauriAgentGateway implements AgentGateway {
     },
     onEvent: (event: AgentTurnEvent) => void,
   ): Promise<{ replayed: boolean }> {
-    // A stale per-tab handler (e.g. left by a cancelled headless turn)
-    // must not also fold the replay into the live chat, and neither must
-    // the agent-initiated lane, which is exactly where a turn-less
-    // stream of events would otherwise go.
-    this.handlers.delete(request.tabId);
-    this.replaying.add(request.tabId);
+    this.router.replayStarted(request.tabId);
     const unlisten = await listen<WireEvent>("agent-event", ({ payload }) => {
       if (payload.tabId !== request.tabId) return;
       onEvent(toDomainEvent(payload.event));
@@ -313,7 +313,7 @@ export class TauriAgentGateway implements AgentGateway {
       return { replayed };
     } finally {
       unlisten();
-      this.replaying.delete(request.tabId);
+      this.router.replayEnded(request.tabId);
     }
   }
 }
@@ -323,12 +323,11 @@ export class TauriAgentGateway implements AgentGateway {
  * TypeScript idea, and Tauri serializes what it is given.
  */
 function toWireServers(servers: readonly McpServerSpec[] | undefined) {
-  return (servers ?? []).map((server) => ({
-    name: server.name,
-    command: server.command,
-    args: [...server.args],
-    env: { ...server.env },
-  }));
+  return (servers ?? []).map((server) =>
+    server.type === "http"
+      ? { ...server, headers: { ...server.headers } }
+      : { ...server, args: [...server.args], env: { ...server.env } },
+  );
 }
 
 function toDomainEvent(wire: WireEvent["event"]): AgentTurnEvent {
@@ -348,7 +347,46 @@ function toDomainEvent(wire: WireEvent["event"]): AgentTurnEvent {
     case "planUpdated":
       return { kind: "plan", entries: wire.entries };
     case "usageUpdated":
-      return { kind: "usage", used: wire.used, size: wire.size };
+      return {
+        kind: "usage",
+        used: wire.used,
+        size: wire.size,
+        cost: wire.cost ?? undefined,
+      };
+    case "cursorUpdated":
+      return { kind: "cursor", cursorId: wire.cursorId, rewindable: wire.rewindable };
+    case "sessionRewound":
+      return { kind: "rewound", cursorId: wire.cursorId };
+    case "subagentUpdated":
+      return {
+        kind: "subagent",
+        patch: {
+          sessionId: wire.sessionId,
+          title: wire.title ?? undefined,
+          description: wire.description ?? undefined,
+          state: wire.state ?? undefined,
+          problem: wire.problem ?? undefined,
+          canCancel: wire.canCancel ?? undefined,
+        },
+      };
+    case "subagentActivity":
+      return {
+        kind: "subagentActivity",
+        sessionId: wire.sessionId,
+        detail: wire.detail,
+      };
+    case "linkRequested":
+      return {
+        kind: "link",
+        requestId: wire.requestId,
+        elicitationId: wire.elicitationId,
+        message: wire.message,
+        url: wire.url,
+      };
+    case "linkCompleted":
+      return { kind: "linkCompleted", elicitationId: wire.elicitationId };
+    case "linkWithdrawn":
+      return { kind: "linkWithdrawn", requestId: wire.requestId };
     case "permissionRequested":
       return {
         kind: "permission",

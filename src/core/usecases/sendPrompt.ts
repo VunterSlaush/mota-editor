@@ -7,6 +7,7 @@ import {
 import { CLEAR_COMMAND, dedupeCommands } from "../entities/command";
 import { leadingCommand } from "../entities/commandConfig";
 import { sequenceSteps } from "../entities/commandSequence";
+import { type Cost, costBetween } from "../entities/cost";
 import {
   CREATE_EXTENSION_COMMAND,
   createExtensionPrompt,
@@ -46,6 +47,7 @@ import {
   updateExtensionsPrompt,
 } from "../entities/updateExtensionsGuide";
 import type { AgentGateway, AgentTurnEvent } from "../ports/agentGateway";
+import type { CheckpointPort } from "../ports/checkpointPort";
 import type { NotificationPort } from "../ports/notificationPort";
 import type { PersistedTranscript, TranscriptStore } from "../ports/transcriptStore";
 import type { WorkspaceStore } from "../ports/workspacePort";
@@ -154,6 +156,7 @@ export class SendPrompt {
     private readonly newId: IdGenerator,
     private readonly extensionCommands?: RunExtensionCommand,
     private readonly subagents?: ListSubagents,
+    private readonly checkpoints?: CheckpointPort,
   ) {
     agentGateway.subscribeAgentInitiated((tabId, event) =>
       this.onAgentInitiated(tabId, event),
@@ -382,6 +385,8 @@ export class SendPrompt {
       sentAt,
       usedBefore: configured.usage?.used ?? 0,
       usedBeforeEstimated: configured.usage?.estimated === true,
+      costBefore: configured.cost,
+      costIsComparable: configured.cost !== undefined || startsAConversation(configured),
     });
 
     this.store.dispatch({ type: "chat/messageAppended", tabId, message });
@@ -435,6 +440,13 @@ export class SendPrompt {
         : {}),
     };
 
+    // Before the agent hears about it: from that moment on the files are
+    // no longer what they were when this was typed.
+    if (this.checkpoints) {
+      await this.recordCheckpoint(tabId, message.id, path);
+      if (!this.stillWanted(tabId, turn)) return;
+    }
+
     let failure = await this.tryStart(tabId, request, turn);
     // The agent still had a turn open in a tab this app believes is
     // idle. That is a desync, not a busy agent — the composer would have
@@ -468,6 +480,39 @@ export class SendPrompt {
     this.drainQueue(tabId);
   }
 
+  /**
+   * Remember the files as they are, so this prompt can be rewound to.
+   * Never a reason not to send: a folder that cannot be snapshotted just
+   * offers no way back, and the rewind dialog says so.
+   */
+  private async recordCheckpoint(
+    tabId: string,
+    messageId: string,
+    projectPath: string,
+  ): Promise<void> {
+    const checkpoint = await this.checkpoints?.create(projectPath).catch(() => null);
+    if (!checkpoint) return;
+    this.store.dispatch({
+      type: "chat/checkpointRecorded",
+      tabId,
+      messageId,
+      checkpoint,
+    });
+  }
+
+  /**
+   * Whether the turn being prepared should still go out. Stop is live
+   * from the moment the prompt is sent, and while the files are being
+   * snapshotted the agent has no turn for it to land on — so a stop then
+   * is found here, or not at all.
+   */
+  private stillWanted(tabId: string, turn: number): boolean {
+    if (turn !== this.generation.get(tabId)) return false; // sent again since
+    if (tabById(this.store.getState(), tabId)?.busy) return true;
+    this.inflight.delete(tabId);
+    return false;
+  }
+
   /** Start the turn; the failure, or null when it went. */
   private async tryStart(
     tabId: string,
@@ -495,6 +540,10 @@ export class SendPrompt {
       sentAt: number;
       usedBefore: number;
       usedBeforeEstimated: boolean;
+      costBefore: Cost | undefined;
+      /** False when the session's spending so far is unknown, so its next
+       *  total cannot be blamed on this turn. */
+      costIsComparable: boolean;
     }
   >();
 
@@ -649,7 +698,12 @@ export class SendPrompt {
           tabId,
           used: event.used,
           size: event.size,
+          cost: event.cost,
         });
+        break;
+
+      case "cursor":
+        this.recordCursor(tab, event.cursorId, event.rewindable);
         break;
 
       case "permission":
@@ -829,6 +883,28 @@ export class SendPrompt {
         break;
       }
     }
+  }
+
+  /** Tie the agent's name for this point to the prompt it stands before. */
+  private recordCursor(tab: TabState, cursorId: string, rewindable: boolean): void {
+    const tabId = tab.project.id;
+    if (!rewindable) {
+      this.store.dispatch({ type: "chat/cursorWithdrawn", tabId, cursorId });
+      return;
+    }
+    const messageId = this.inflight.get(tabId)?.messageId;
+    const sessionId = tab.project.providerSessions[tab.project.provider];
+    if (!messageId || !sessionId) return;
+    // The first one stands: a turn can take in further messages, and
+    // rewinding to this prompt means to before all of them.
+    const prompt = tab.messages.find((m) => m.id === messageId);
+    if (!prompt || prompt.turn?.cursor) return;
+    this.store.dispatch({
+      type: "chat/cursorRecorded",
+      tabId,
+      messageId,
+      cursor: { id: cursorId, sessionId },
+    });
   }
 
   private bufferDelta(tabId: string, role: "assistant" | "thought", text: string): void {
@@ -1038,7 +1114,11 @@ export class SendPrompt {
     if (!entry) return;
     this.inflight.delete(tabId);
 
-    const usage = tabById(this.store.getState(), tabId)?.usage;
+    const tab = tabById(this.store.getState(), tabId);
+    const usage = tab?.usage;
+    const cost = entry.costIsComparable
+      ? costBetween(entry.costBefore, tab?.cost)
+      : undefined;
     const delta = usage ? usage.used - entry.usedBefore : undefined;
     // A negative delta means compaction shrank the context mid-turn — a
     // token count would be noise, so only the duration is kept.
@@ -1054,13 +1134,15 @@ export class SendPrompt {
         durationMs: Date.now() - entry.sentAt,
         ...(tokens !== undefined ? { tokens } : {}),
         ...(estimated ? { tokensEstimated: true } : {}),
+        ...(cost ? { cost } : {}),
         ...(stopReason && stopReason !== "end_turn" ? { stopReason } : {}),
       },
     });
   }
 
-  /** Persist the conversation so it appears in the History panel. */
-  private async saveTranscript(tabId: string): Promise<void> {
+  /** Persist the conversation so it appears in the History panel. Done
+   *  after every turn; public for what changes a transcript otherwise. */
+  async saveTranscript(tabId: string): Promise<void> {
     const tab = tabById(this.store.getState(), tabId);
     if (!tab || tab.messages.length === 0) return;
 
@@ -1126,6 +1208,19 @@ function effectiveText(prompt: string, attachments: readonly string[]): string |
   if (trimmed.length > 0) return trimmed;
   if (attachments.length > 0) return "Please review the attached files.";
   return null;
+}
+
+/**
+ * Whether the next prompt is the first its agent session will see, which
+ * makes the session's first reported total this turn's alone. A tab whose
+ * screen is blank only because the app reloaded does not qualify: the
+ * session behind it has spent already.
+ */
+function startsAConversation(tab: TabState): boolean {
+  return (
+    tab.restoredHistorySessionId === undefined &&
+    !tab.messages.some((m) => m.role === "user")
+  );
 }
 
 /** What the user typed after the leading command, if anything. */

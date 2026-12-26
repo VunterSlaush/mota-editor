@@ -15,10 +15,11 @@ import type { TabState } from "../core/state/appState";
 import { activeTab } from "../core/state/appState";
 import type { FreshSessionSpec } from "../core/usecases/executePlanInFreshSession";
 import type { GitChanges } from "../core/usecases/loadGitChanges";
+import type { RewindScope } from "../core/usecases/rewind";
 import type { OpenShellRequest } from "../core/usecases/shells";
 import type { AppContext } from "../wiring/context";
 import type { SidebarView } from "./components/ActivityBar";
-import type { RightPanel, ShellsView } from "./components/ChatPanel";
+import type { RewindView, RightPanel, ShellsView } from "./components/ChatPanel";
 import { ChatPanel } from "./components/ChatPanel";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { EmptyState } from "./components/EmptyState";
@@ -256,6 +257,22 @@ export function App({ context }: { context: AppContext }) {
       void context.respondQuestion.execute(activeProjectId, requestId, answers),
     [context, activeProjectId],
   );
+  const respondLink = useCallback(
+    (requestId: string, action: "accept" | "decline") =>
+      void context.respondLink.execute(activeProjectId, requestId, action),
+    [context, activeProjectId],
+  );
+  const rewind: RewindView = useMemo(
+    () => ({
+      preview: (checkpoint: string) =>
+        context.rewind.previewFiles(activeProjectId, checkpoint),
+      toPrompt: (messageId: string, scope: RewindScope, snapshot?: string) =>
+        context.rewind.toPrompt(activeProjectId, messageId, scope, snapshot),
+      filesTo: (checkpoint: string, snapshot: string) =>
+        context.rewind.filesTo(activeProjectId, checkpoint, snapshot),
+    }),
+    [context, activeProjectId],
+  );
   const executePlanInFreshSession = useCallback(
     (spec: FreshSessionSpec) =>
       void context.executePlanInFreshSession.execute(activeProjectId, spec),
@@ -472,6 +489,11 @@ export function App({ context }: { context: AppContext }) {
           fileActions={fileActions}
           onRespondPermission={respondPermission}
           onAnswerQuestion={answerQuestion}
+          onRespondLink={respondLink}
+          rewind={rewind}
+          onStopSubagent={(tabId, sessionId) =>
+            void context.cancelSubagent.execute(tabId, sessionId)
+          }
           onExecutePlanInFreshSession={executePlanInFreshSession}
           onRetry={retryLast}
           onSignIn={signInActiveProvider}

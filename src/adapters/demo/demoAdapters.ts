@@ -3,7 +3,7 @@ import type { BilledRequest } from "../../core/entities/billing";
 import type { CommandInfo } from "../../core/entities/command";
 import type { ExtensionDescriptor } from "../../core/entities/extension";
 import type { SessionStats, TurnStat } from "../../core/entities/insights";
-import type { McpServerSpec } from "../../core/entities/mcpServer";
+import type { StdioServerSpec } from "../../core/entities/mcpServer";
 import type { ProviderId } from "../../core/entities/provider";
 import type { SubagentInfo } from "../../core/entities/subagent";
 import type { ProvisionEntry } from "../../core/entities/worktree";
@@ -16,6 +16,11 @@ import type {
 import type { AppBadgePort } from "../../core/ports/appBadgePort";
 import type { BillingStore } from "../../core/ports/billingStore";
 import type { BoundarySuggestions } from "../../core/ports/boundarySuggestions";
+import type {
+  CheckpointPort,
+  RestoreOutcome,
+  RestorePreview,
+} from "../../core/ports/checkpointPort";
 import type { CommandCatalog } from "../../core/ports/commandCatalog";
 import type {
   ExtensionHostEvent,
@@ -78,6 +83,11 @@ export class DemoAgentGateway implements AgentGateway {
   private pendingQuestions = new Map<string, (answers: Record<string, string>) => void>();
   private questionSeq = 1;
   private planSeq = 1;
+  private turnSeq = 1;
+  private spent = 0;
+  private sessionEvent: (tabId: string, event: AgentTurnEvent) => void = () => {};
+  /** Demo subagents still going, each with the way to stop it. */
+  private readonly children = new Map<string, () => void>();
 
   async startTurn(
     request: AgentTurnRequest,
@@ -87,7 +97,9 @@ export class DemoAgentGateway implements AgentGateway {
     void this.run(request, onEvent);
   }
 
-  subscribeSessionEvents(): void {} // demo sessions have no warm-up
+  subscribeSessionEvents(onEvent: (tabId: string, event: AgentTurnEvent) => void): void {
+    this.sessionEvent = onEvent;
+  }
 
   // Nothing here schedules anything, so the demo agent never comes
   // back on its own. The real gateway is where this lane matters.
@@ -107,6 +119,11 @@ export class DemoAgentGateway implements AgentGateway {
     };
 
     await delay(150);
+    emit({ kind: "session", providerSessionId: "demo-session" });
+    // Like Claude, which names no point before a session's first prompt.
+    if (request.resumeSessionId) {
+      emit({ kind: "cursor", cursorId: `demo-${this.turnSeq++}`, rewindable: true });
+    }
     emit({ kind: "usage", used: 32_000, size: 200_000 });
 
     // "fail" simulates a transient provider outage, so the error state
@@ -153,6 +170,13 @@ export class DemoAgentGateway implements AgentGateway {
         ],
       });
     }
+
+    if (/\b(delegate|subagents?)\b/i.test(request.prompt)) {
+      void this.runChild(request.tabId, "Find every caller of the old API", 4);
+      void this.runChild(request.tabId, "Check the docs for stale examples", 12);
+    }
+
+    if (/\bsign in\b/i.test(request.prompt)) this.askToSignIn(request.tabId);
 
     if (wantsQuestion) {
       await delay(200);
@@ -252,8 +276,69 @@ export class DemoAgentGateway implements AgentGateway {
       emit({ kind: "assistantDelta", text: chunk });
     }
     await delay(120);
-    emit({ kind: "usage", used: 41_000, size: 200_000 });
+    this.spent += 0.0123;
+    emit({
+      kind: "usage",
+      used: 41_000,
+      size: 200_000,
+      cost: { amount: this.spent, currency: "USD" },
+    });
     emit({ kind: "completed", isError: false, providerSessionId: "demo-session" });
+  }
+
+  /** A helper that outlives the turn, reporting a step every second. */
+  private async runChild(tabId: string, title: string, steps: number): Promise<void> {
+    const sessionId = crypto.randomUUID();
+    let stopped = false;
+    this.children.set(sessionId, () => {
+      stopped = true;
+    });
+    this.sessionEvent(tabId, {
+      kind: "subagent",
+      patch: { sessionId, title, description: "", state: "running", canCancel: true },
+    });
+    for (let step = 1; step <= steps && !stopped; step += 1) {
+      this.sessionEvent(tabId, {
+        kind: "subagentActivity",
+        sessionId,
+        detail: `Reading src/module-${step}.ts`,
+      });
+      await delay(1000);
+    }
+    this.children.delete(sessionId);
+    this.sessionEvent(tabId, {
+      kind: "subagent",
+      patch: { sessionId, state: stopped ? "stopped" : "idle" },
+    });
+  }
+
+  private askToSignIn(tabId: string): void {
+    this.sessionEvent(tabId, {
+      kind: "link",
+      requestId: crypto.randomUUID(),
+      elicitationId: "demo-sign-in",
+      message: "Sign in to use the “linear” tools",
+      url: "https://example.com/oauth/authorize?client_id=mota&scope=read",
+    });
+  }
+
+  async respondLink(
+    tabId: string,
+    _requestId: string,
+    action: "accept" | "decline",
+  ): Promise<void> {
+    if (action === "decline") return;
+    void delay(3000).then(() =>
+      this.sessionEvent(tabId, { kind: "linkCompleted", elicitationId: "demo-sign-in" }),
+    );
+  }
+
+  async cancelSubagent(_tabId: string, sessionId: string): Promise<void> {
+    this.children.get(sessionId)?.();
+  }
+
+  async rewindSession(): Promise<void> {
+    await delay(300);
   }
 
   async cancelTurn(tabId: string): Promise<void> {
@@ -281,6 +366,27 @@ export class DemoAgentGateway implements AgentGateway {
   }
   async loadNativeSession(): Promise<{ replayed: boolean }> {
     return { replayed: true };
+  }
+}
+
+/** Pretends two files changed since any checkpoint. */
+export class DemoCheckpoints implements CheckpointPort {
+  private seq = 1;
+  async create(): Promise<string | null> {
+    return `demo-checkpoint-${this.seq++}`;
+  }
+  async preview(): Promise<RestorePreview> {
+    await delay(300);
+    return {
+      snapshot: `demo-checkpoint-${this.seq++}`,
+      write: ["src/main.ts", "src/core/state/appState.ts"],
+      delete: ["src/new-helper.ts"],
+      kept: ["recordings/session.mov"],
+    };
+  }
+  async restore(): Promise<RestoreOutcome> {
+    await delay(300);
+    return { undo: `demo-checkpoint-${this.seq++}`, written: 2, deleted: 1 };
   }
 }
 
@@ -1130,7 +1236,7 @@ export class DemoShell implements ShellPort {
 
 /** Browser demo — a plausible inventory so the Tools screen has numbers. */
 export class DemoMcpProbe implements McpProbe {
-  async probe(server: McpServerSpec): Promise<McpProbeResult> {
+  async probe(server: StdioServerSpec): Promise<McpProbeResult> {
     await delay(400);
     if (server.command === "broken") return { error: "`broken` is not on your PATH." };
     return { inventory: { toolCount: 12, prefixTokens: 3_400 } };

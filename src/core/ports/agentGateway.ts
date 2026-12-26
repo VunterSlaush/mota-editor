@@ -1,7 +1,9 @@
 import type { AgentMode, PermissionPolicy } from "../entities/agentSettings";
+import type { Cost } from "../entities/cost";
 import type { McpServerSpec } from "../entities/mcpServer";
 import type { Question, ToolCallContent, ToolLocation } from "../entities/message";
 import type { ProviderId } from "../entities/provider";
+import type { SubagentPatch } from "../entities/subagentRun";
 import type { SubtaskScope } from "../entities/subtask";
 
 /**
@@ -34,7 +36,16 @@ export type AgentTurnEvent =
       kind: "plan";
       entries: readonly { content: string; priority: string; status: string }[];
     }
-  | { kind: "usage"; used: number; size: number }
+  /** `cost` is the session's running total, and is absent whenever the
+   *  agent did not mention it — never a claim that it cost nothing. */
+  | { kind: "usage"; used: number; size: number; cost?: Cost }
+  /** The agent named the point just before the running turn's prompt as
+   *  one to come back to, or took such a name back. */
+  | { kind: "cursor"; cursorId: string; rewindable: boolean }
+  /** The agent dropped the conversation from this cursor on. */
+  | { kind: "rewound"; cursorId: string }
+  | { kind: "subagent"; patch: SubagentPatch }
+  | { kind: "subagentActivity"; sessionId: string; detail: string }
   | { kind: "tool"; name: string; detail: string }
   | {
       kind: "toolCall";
@@ -76,6 +87,16 @@ export type AgentTurnEvent =
       message: string;
       questions: readonly Question[];
     }
+  /** The agent wants a web page opened. Never open it unasked. */
+  | {
+      kind: "link";
+      requestId: string;
+      elicitationId: string;
+      message: string;
+      url: string;
+    }
+  | { kind: "linkCompleted"; elicitationId: string }
+  | { kind: "linkWithdrawn"; requestId: string }
   | {
       kind: "error";
       message: string;
@@ -135,6 +156,10 @@ export interface AgentGateway {
    * that arrive OUTSIDE a turn — e.g. while a session warms in the
    * background. At most one subscriber; events during a turn keep going
    * to the turn's own callback.
+   *
+   * What belongs to the session rather than to any turn — subagents,
+   * links, a rewind — always comes here, turn or no turn: it must
+   * survive a Stop, and must not make an idle tab look busy.
    */
   subscribeSessionEvents(onEvent: (tabId: string, event: AgentTurnEvent) => void): void;
 
@@ -163,6 +188,32 @@ export interface AgentGateway {
     requestId: string,
     answers: Readonly<Record<string, string>>,
   ): Promise<void>;
+
+  /** Say whether the user agreed to open the agent's link. */
+  respondLink(
+    tabId: string,
+    requestId: string,
+    action: "accept" | "decline",
+  ): Promise<void>;
+
+  /** Stop one subagent; the tab's own turn carries on. */
+  cancelSubagent(tabId: string, sessionId: string): Promise<void>;
+
+  /**
+   * Drop the conversation from a cursor on, in the same session. Files
+   * are untouched. Rejects when the agent will not — a cursor from
+   * before the last compaction, most often.
+   */
+  rewindSession(request: {
+    tabId: string;
+    provider: ProviderId;
+    projectPath: string;
+    model?: string;
+    effort?: string;
+    mcpServers?: readonly McpServerSpec[];
+    subtask?: SubtaskScope;
+    cursorId: string;
+  }): Promise<void>;
 
   /** Tear down the tab's agent session entirely (tab closed). */
   endSession(tabId: string): Promise<void>;

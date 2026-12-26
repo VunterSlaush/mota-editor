@@ -9,7 +9,8 @@ export type MessageRole =
   | "error"
   | "info"
   | "approval"
-  | "question";
+  | "question"
+  | "link";
 
 /** An option the user can choose on an approval message. */
 export interface ApprovalOption {
@@ -72,6 +73,29 @@ export interface QuestionState {
   readonly skipped?: boolean;
   /** True when the turn ended before the user answered. */
   readonly cancelled?: boolean;
+}
+
+/** What became of a link the agent asked the user to open. */
+export type LinkOutcome =
+  /** The user opened it; what happens there is out of our sight. */
+  | "opened"
+  | "declined"
+  /** The agent says the errand is done. */
+  | "completed"
+  /** The agent stopped waiting for it. */
+  | "withdrawn";
+
+/**
+ * The agent asking the user to finish something in a browser — signing
+ * in to a tool server, most often. Belongs to the session, not to a
+ * turn: it can arrive while the agent warms up, and outlives a Stop.
+ */
+export interface LinkState {
+  readonly requestId: string;
+  /** The agent's own id for the errand, named again when it is done. */
+  readonly elicitationId: string;
+  readonly url: string;
+  readonly outcome?: LinkOutcome;
 }
 
 /** Lifecycle of an ACP tool call (unknown strings render as running). */
@@ -160,6 +184,14 @@ export interface TurnMeta {
   readonly tokensEstimated?: boolean;
   /** ACP stop reason, recorded only when not a plain "end_turn". */
   readonly stopReason?: string;
+  /** What the agent says this turn cost; absent when it says nothing. */
+  readonly cost?: { readonly amount: number; readonly currency: string };
+  // — the way back to just before this prompt —
+  /** The project's files as they were, when a snapshot could be taken. */
+  readonly checkpoint?: string;
+  /** The agent's name for this point in the conversation. Good only in
+   *  the session that gave it, hence the pair. */
+  readonly cursor?: { readonly id: string; readonly sessionId: string };
 }
 
 export interface ChatMessage {
@@ -178,8 +210,13 @@ export interface ChatMessage {
   readonly approval?: ApprovalState;
   /** For question messages: what the agent asked. */
   readonly question?: QuestionState;
+  /** For link messages: what the agent wants opened. */
+  readonly link?: LinkState;
   /** For user messages: the turn's settings and outcome. */
   readonly turn?: TurnMeta;
+  /** For info messages about restored files: the checkpoint that puts
+   *  them back the way they were. */
+  readonly undoCheckpoint?: string;
 }
 
 let counter = 0;
@@ -264,6 +301,15 @@ export function infoMessage(text: string): ChatMessage {
   return { id: nextMessageId(), role: "info", text };
 }
 
+/** Says what was restored, and carries the way to take it back. */
+export function filesRestoredMessage(text: string, undoCheckpoint: string): ChatMessage {
+  return { ...infoMessage(text), undoCheckpoint };
+}
+
+export function linkMessage(text: string, link: LinkState): ChatMessage {
+  return { id: nextMessageId(), role: "link", text, link };
+}
+
 /**
  * The card a request id currently belongs to: the LAST message still
  * waiting on it.
@@ -303,6 +349,18 @@ export function pendingQuestion(
       !m.question.answers &&
       !m.question.skipped &&
       !m.question.cancelled,
+  );
+}
+
+/** The unopened link this request id belongs to, if any. Same reuse
+ *  problem as {@link pendingApproval}. */
+export function pendingLink(
+  messages: readonly ChatMessage[],
+  requestId: string,
+): ChatMessage | undefined {
+  return lastPending(
+    messages,
+    (m) => m.link?.requestId === requestId && m.link.outcome === undefined,
   );
 }
 

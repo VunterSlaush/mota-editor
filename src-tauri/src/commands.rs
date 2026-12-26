@@ -395,6 +395,53 @@ pub async fn respond_question(
     acp_session::respond_question(&acp, &tab_id, &request_id, answers).await
 }
 
+/// The user agreed to open the agent's link, or did not.
+#[tauri::command]
+pub async fn respond_link(
+    acp: State<'_, AcpSessions>,
+    tab_id: String,
+    request_id: String,
+    action: acp_session::LinkAction,
+) -> Result<(), String> {
+    acp_session::respond_link(&acp, &tab_id, &request_id, action).await
+}
+
+/// Stop one of the tab's subagents, leaving its own turn running.
+#[tauri::command]
+pub async fn cancel_subagent(
+    acp: State<'_, AcpSessions>,
+    tab_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    acp_session::cancel_subagent(&acp, &tab_id, &session_id).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindSessionArgs {
+    #[serde(flatten)]
+    pub warm: WarmSessionArgs,
+    pub cursor_id: String,
+}
+
+/// Drop the tab's conversation from a cursor on.
+#[tauri::command]
+pub async fn rewind_session(
+    app: AppHandle,
+    acp: State<'_, AcpSessions>,
+    args: RewindSessionArgs,
+) -> Result<(), String> {
+    acp_session::rewind(
+        app,
+        &acp,
+        &args.warm.tab_id,
+        &args.warm.provider_id,
+        &args.warm.spec()?,
+        &args.cursor_id,
+    )
+    .await
+}
+
 #[tauri::command]
 pub async fn end_session(
     turns: State<'_, RunningTurns>,
