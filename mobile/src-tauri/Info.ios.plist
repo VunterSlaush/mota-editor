@@ -6,5 +6,12 @@
   <string>To scan the pairing code on your computer.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>To connect straight to your computer when it is on the same network.</string>
+  <!-- iOS 27 closes an app that doesn't start up through scenes. Tauri's
+       window library only does so when several scenes are allowed here. -->
+  <key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key>
+    <true/>
+  </dict>
 </dict>
 </plist>

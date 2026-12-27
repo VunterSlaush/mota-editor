@@ -10,5 +10,7 @@ src-tauri/target/
 src-tauri/gen/schemas/
 mobile/src-tauri/target/
 mobile/src-tauri/gen/schemas/
+# Made by mobile/scripts/install-on-iphone.sh, with the Apple team id inside.
+mobile/src-tauri/gen/apple/
 *.log
 .DS_Store

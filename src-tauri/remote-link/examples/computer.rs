@@ -2,9 +2,9 @@
 //!
 //!     cargo run --release -p remote-link --example computer -- <folder>
 //!
-//! Shows a pairing code (also as `<folder>/pairing.svg`), counts out loud
-//! once a second so a gap in the connection can be seen, and answers what
-//! it is told. The folder keeps its key and its phones between runs.
+//! Shows a pairing code (also in `<folder>/pairing.html`, which keeps up with
+//! new ones), counts out loud once a second so a gap in the connection can be
+//! seen, and answers what it is told. The folder keeps its key and its phones between runs.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -14,10 +14,17 @@ use std::{env, fs, io};
 
 use qrcode::render::{svg, unicode};
 use qrcode::QrCode;
-use remote_link::{over_the_internet, ComputerEnd, EndpointId, Link, SecretKey};
+use remote_link::{over_the_internet, ComputerEnd, EndpointId, Link, SecretKey, OFFER_LIFETIME};
 use serde_json::{json, Value};
 
 type Failure = Box<dyn std::error::Error>;
+
+/// Reads the picture again every few seconds, so an open page never shows a
+/// code that has been replaced.
+const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5">
+<title>Pair your phone</title>
+<body style="margin:0;height:100vh;display:grid;place-content:center;justify-items:center;background:#fff;color:#111;font:18px system-ui">
+<img src="pairing.svg" width="480" height="480" alt="Pairing code"><p>Scan this with Mota Remote</p>"#;
 
 /// Ids already answered. A phone that lost the answer asks again, and must
 /// not have its prompt run twice.
@@ -36,18 +43,24 @@ async fn main() -> Result<(), Failure> {
 
     let phones = folder.join("phones");
     let mut computer = ComputerEnd::listen(endpoint, computer_name(), known_phones(&phones));
-    show_code(
-        &computer.offer_pairing().to_code(),
-        &folder.join("pairing.svg"),
-    )?;
+    fs::write(folder.join("pairing.html"), PAGE)?;
 
     let answered = Answered::default();
-    while let Some(link) = computer.next_phone().await {
-        println!("+ {} connected", link.peer.name);
-        remember_phones(&phones, &computer.paired_phones())?;
-        tokio::spawn(talk(link, answered.clone()));
+    let mut code_runs_out = tokio::time::interval(OFFER_LIFETIME - Duration::from_secs(30));
+    loop {
+        tokio::select! {
+            _ = code_runs_out.tick() => show_code(
+                &computer.offer_pairing().to_code(),
+                &folder.join("pairing.svg"),
+            )?,
+            link = computer.next_phone() => {
+                let Some(link) = link else { return Ok(()) };
+                println!("+ {} connected", link.peer.name);
+                remember_phones(&phones, &computer.paired_phones())?;
+                tokio::spawn(talk(link, answered.clone()));
+            }
+        }
     }
-    Ok(())
 }
 
 async fn talk(link: Link, answered: Answered) {

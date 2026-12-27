@@ -1,6 +1,6 @@
 # ADR-0029 — Remote control from a phone
 
-- Status: accepted (step 1 decides whether the phone app stays on Tauri)
+- Status: accepted (step 1 passed on iPhone, so the phone app stays on Tauri)
 - Date: 2026-12-26
 - Relates to: ADR-0001 (Tauri, and lightweight as the product), ADR-0003
   (Clean Architecture layout), ADR-0004 (modes and permissions), ADR-0015
@@ -79,6 +79,11 @@ Each ends with something that can be tried.
    first, then Android. If typing is not good enough in a webview, stop and
    choose Expo instead. The computer's end is an example program, so Mota
    itself does not change yet.
+
+   On an iPhone, 2026-12-27: paired by scanning, 41 to 50 ms directly and
+   210 to 330 ms through a relay, went from one to the other by itself, and
+   came back after a break without a new code. Typing was judged good.
+   Android is still to be tried.
 2. **The computer's side.** `RemoteView`, the command list, pairing, and a
    panel with the QR code and the paired phones. Tested with a fake link.
    Checked on Windows with the window minimised for ten minutes.
@@ -104,7 +109,11 @@ Each ends with something that can be tried.
   dial each other. Only the phone dials here. Turning off segmentation
   offload is the way round it if it ever shows.
 - The iPhone app is built on a Mac. With a free Apple account it has to be
-  reinstalled every seven days.
+  reinstalled every seven days. `mobile/scripts/install-on-iphone.sh` does
+  that without `tauri ios build`, which insists on Apple's simulator.
+- Both apps are on Tauri 2.13 and move together, because they share its
+  JavaScript half and its command line tool. 2.11 cannot open an app on
+  iOS 27 at all.
 - Without a push service the phone learns nothing while its app is closed.
 
 ## Alternatives considered
