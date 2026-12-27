@@ -1,28 +1,97 @@
-import { type UIEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { RemoteChat, RemoteTab } from "../../src/core/entities/remote";
-import type { Ask } from "./App";
-import { chatItems } from "./chatItems";
+import { Files } from "@phosphor-icons/react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
+import type {
+  RemoteChat,
+  RemoteQueuedPrompt,
+  RemoteTab,
+} from "../../src/core/entities/remote";
+import { Composer, type Draft } from "./Composer";
+import { chatItems, documentsIn } from "./chatItems";
+import { FileScreen } from "./FileScreen";
+import { FilesScreen } from "./FilesScreen";
+import type { Ask } from "./follower";
 import { LinkLine } from "./LinkLine";
+import type { Library } from "./library";
 import { MessageView, Steps } from "./MessageView";
 import type { LinkState, SentCommand } from "./phoneState";
-
-/** Closer to the end than this counts as being there. */
-const NEAR_THE_END = 80;
+import { useStickyEnd } from "./useStickyEnd";
 
 interface Props {
   readonly tab: RemoteTab;
   readonly link: LinkState;
+  /** There are other computers too, so it says which one this is. */
+  readonly isOneOfMany: boolean;
   readonly chat: RemoteChat | null;
+  /** To any tab. */
   readonly sent: readonly SentCommand[];
-  readonly draft: string;
-  readonly onDraft: (text: string) => void;
+  readonly takesFiles: boolean;
+  /** Null when the computer cannot be asked for files. */
+  readonly library: Library | null;
+  readonly draft: Draft;
+  readonly onDraft: (draft: Draft) => void;
   readonly ask: Ask;
   readonly onRefusalRead: (id: string) => void;
   readonly onBack: () => void;
 }
 
 export function ChatScreen(props: Props) {
-  const { tab, link, chat, sent, ask, onBack } = props;
+  const { tab, chat, library } = props;
+  // One leads to another, and back goes to the one before.
+  const [files, setFiles] = useState<readonly string[]>([]);
+  const [isFinding, setIsFinding] = useState(false);
+  const openFile = useCallback((path: string) => setFiles((now) => [...now, path]), []);
+  const findFile = useCallback(() => setIsFinding(true), []);
+  const made = useMemo(() => documentsIn(chat?.messages ?? []), [chat]);
+  return (
+    <>
+      <Layer isCovered={isFinding || files.length > 0}>
+        <Chat {...props} onOpenFile={library && openFile} onFindFile={findFile} />
+      </Layer>
+      {library && isFinding && (
+        <Layer isCovered={files.length > 0}>
+          <FilesScreen
+            tabId={tab.id}
+            library={library}
+            made={made}
+            onOpenFile={openFile}
+            onBack={() => setIsFinding(false)}
+          />
+        </Layer>
+      )}
+      {library &&
+        files.map((path, index) => (
+          <Layer key={`${index} ${path}`} isCovered={index < files.length - 1}>
+            <FileScreen
+              path={path}
+              tabId={tab.id}
+              library={library}
+              onOpenFile={openFile}
+              onBack={() => setFiles(files.slice(0, index))}
+            />
+          </Layer>
+        ))}
+    </>
+  );
+}
+
+/** What is covered stays as it was left, but out of reach of a finger, the
+ *  keyboard and a screen reader. */
+function Layer({ isCovered, children }: { isCovered: boolean; children: ReactNode }) {
+  return <div {...(isCovered ? { inert: "" } : {})}>{children}</div>;
+}
+
+interface ChatProps extends Props {
+  readonly onOpenFile: ((path: string) => void) | null;
+  readonly onFindFile: () => void;
+}
+
+function Chat(props: ChatProps) {
+  const { tab, link, chat, ask, onBack, onOpenFile, onFindFile } = props;
+  // The same list until it changes: a new one moves the chat to its end.
+  const sent = useMemo(
+    () => props.sent.filter(({ command }) => command.tabId === tab.id),
+    [props.sent, tab.id],
+  );
   const isStopping = sent.some(
     ({ command, refused }) => command.type === "stop" && !refused,
   );
@@ -35,7 +104,7 @@ export function ChatScreen(props: Props) {
         </button>
         <div className="who">
           <strong>{tab.label}</strong>
-          <LinkLine link={link} />
+          <LinkLine link={link} isNamed={props.isOneOfMany} />
         </div>
         {tab.busy && (
           <button
@@ -47,9 +116,31 @@ export function ChatScreen(props: Props) {
             Stop
           </button>
         )}
+        {onOpenFile && (
+          <button type="button" className="round" aria-label="Files" onClick={onFindFile}>
+            <Files size={20} />
+          </button>
+        )}
       </header>
-      <div className="lines" ref={lines.ref} onScroll={lines.onScroll}>
-        <Messages tab={tab} chat={chat} sent={sent} ask={ask} />
+      <div className="lines" {...lines.listProps}>
+        <Messages
+          tab={tab}
+          chat={chat}
+          sent={sent}
+          ask={ask}
+          onOpenFile={onOpenFile}
+          onFindFile={onFindFile}
+        />
+        {tab.status === "busy" && <p className="working">{tab.activity || "Working"}…</p>}
+        {chat?.queued?.map((prompt, index) => (
+          <Queued key={`${index} ${prompt.text}`} prompt={prompt} />
+        ))}
+        {!chat?.queued && tab.queued > 0 && (
+          <p className="note">
+            {tab.queued === 1 ? "1 prompt is" : `${tab.queued} prompts are`} waiting for
+            the agent to finish.
+          </p>
+        )}
         {sent.map((one) => (
           <Sent
             key={one.command.id}
@@ -57,21 +148,21 @@ export function ChatScreen(props: Props) {
             onRead={() => props.onRefusalRead(one.command.id)}
           />
         ))}
-        {tab.status === "busy" && <p className="working">{tab.activity || "Working"}…</p>}
-        {tab.queued > 0 && (
-          <p className="note">
-            {tab.queued === 1 ? "1 prompt is" : `${tab.queued} prompts are`} waiting for
-            the agent to finish.
-          </p>
-        )}
       </div>
       <Composer
         draft={props.draft}
         onDraft={props.onDraft}
-        onSend={(text) => {
+        onSend={(text, files) => {
           lines.stickToEnd();
-          ask({ type: "send", tabId: tab.id, text });
+          ask({ type: "send", tabId: tab.id, text, ...(files.length ? { files } : {}) });
         }}
+        sendFile={
+          props.takesFiles
+            ? ({ name, data }) => ask({ type: "file", tabId: tab.id, name, data })
+            : null
+        }
+        sent={sent}
+        onRefusalRead={props.onRefusalRead}
       />
     </main>
   );
@@ -82,7 +173,9 @@ function Messages({
   chat,
   sent,
   ask,
-}: Pick<Props, "tab" | "chat" | "sent" | "ask">) {
+  onOpenFile,
+  onFindFile,
+}: Pick<ChatProps, "tab" | "chat" | "sent" | "ask" | "onOpenFile" | "onFindFile">) {
   if (!chat) return <p className="note">Loading…</p>;
   if (chat.messages.length === 0) return <p className="note">Nothing said here yet.</p>;
   const answering = new Set(
@@ -95,7 +188,12 @@ function Messages({
       {chat.first > 0 && <p className="note">Earlier messages are on your computer.</p>}
       {chatItems(chat.messages).map((item) =>
         item.kind === "steps" ? (
-          <Steps key={item.id} steps={item.steps} />
+          <Steps
+            key={item.id}
+            steps={item.steps}
+            onOpenFile={onOpenFile}
+            onAllFiles={onFindFile}
+          />
         ) : (
           <MessageView
             key={item.message.id}
@@ -103,6 +201,7 @@ function Messages({
             tabId={tab.id}
             answering={answering}
             ask={ask}
+            onOpenFile={onOpenFile}
           />
         ),
       )}
@@ -110,13 +209,30 @@ function Messages({
   );
 }
 
-/** What was asked and is not settled. A prompt shows as itself. */
+/** Sent when the agent is done, whichever end it was written on. */
+function Queued({ prompt: { text, files } }: { prompt: RemoteQueuedPrompt }) {
+  return (
+    <div className="line line--user line--queued">
+      {text}
+      {files && <small>{files.join(", ")}</small>}
+      <small>Queued</small>
+    </div>
+  );
+}
+
+/** What was asked and is not settled. A prompt shows as itself, and a file
+ *  with the prompt it is for. */
 function Sent({ sent, onRead }: { sent: SentCommand; onRead: () => void }) {
   const { command, refused } = sent;
-  if (command.type !== "send" && !refused) return null;
+  if (command.type === "file" || (command.type !== "send" && !refused)) return null;
   return (
     <div className={command.type === "send" ? "line line--user" : "line line--error"}>
       {command.type === "send" && command.text}
+      {command.type === "send" && command.files && (
+        <small>
+          {command.files.length === 1 ? "1 file" : `${command.files.length} files`}
+        </small>
+      )}
       {!refused && <small>Waiting for the computer…</small>}
       {refused && (
         <button type="button" className="refusal" onClick={onRead}>
@@ -124,79 +240,5 @@ function Sent({ sent, onRead }: { sent: SentCommand; onRead: () => void }) {
         </button>
       )}
     </div>
-  );
-}
-
-/** Follows the end of the chat, unless the reader has scrolled away. */
-function useStickyEnd(changes: readonly unknown[]) {
-  const ref = useRef<HTMLDivElement>(null);
-  const isAtEnd = useRef(true);
-  // The caller says what makes the list longer.
-  useLayoutEffect(() => {
-    if (isAtEnd.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, changes);
-  return {
-    ref,
-    stickToEnd: () => {
-      isAtEnd.current = true;
-    },
-    onScroll: ({ currentTarget: list }: UIEvent<HTMLDivElement>) => {
-      const below = list.scrollHeight - list.scrollTop - list.clientHeight;
-      isAtEnd.current = below < NEAR_THE_END;
-    },
-  };
-}
-
-interface ComposerProps {
-  readonly draft: string;
-  readonly onDraft: (text: string) => void;
-  readonly onSend: (text: string) => void;
-}
-
-function Composer({ draft, onDraft, onSend }: ComposerProps) {
-  const [text, setText] = useState(draft);
-  const box = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    if (!box.current) return;
-    box.current.style.height = "auto";
-    const { offsetHeight, clientHeight, scrollHeight } = box.current;
-    const borders = offsetHeight - clientHeight;
-    box.current.style.height = `${scrollHeight + borders}px`;
-  }, [text]);
-
-  const change = (next: string) => {
-    setText(next);
-    onDraft(next);
-  };
-  const send = () => {
-    const prompt = text.trim();
-    if (!prompt) return;
-    onSend(prompt);
-    change("");
-    // Tapping Send takes the focus, and the keyboard with it.
-    box.current?.focus();
-  };
-
-  return (
-    <form
-      className="composer"
-      onSubmit={(event) => {
-        event.preventDefault();
-        send();
-      }}
-    >
-      <textarea
-        ref={box}
-        rows={1}
-        value={text}
-        placeholder="Ask the agent…"
-        aria-label="Prompt"
-        onChange={(event) => change(event.target.value)}
-      />
-      <button type="submit" className="primary" disabled={!text.trim()}>
-        Send
-      </button>
-    </form>
   );
 }

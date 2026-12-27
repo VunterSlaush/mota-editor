@@ -21,8 +21,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 use tokio::time::timeout;
 
+use crate::commands::run_blocking;
 use crate::remote_book::{PairedPhone, RemoteBook};
-use crate::runner;
+use crate::{phone_files, runner};
 
 /// One topic for every phone, with its id as discriminator.
 const REMOTE_EVENT: &str = "remote-event";
@@ -54,6 +55,8 @@ type Tell = Box<dyn Fn(RemoteEvent) + Send + Sync>;
 #[serde(rename_all = "camelCase")]
 pub struct PairingCode {
     picture: String,
+    /// The same, for a computer, which has no camera to point at it.
+    text: String,
     lifetime_ms: u128,
 }
 
@@ -271,9 +274,9 @@ fn open_book(app: &AppHandle) -> Result<RemoteBook, String> {
     RemoteBook::open(home.join(folder)).map_err(|e| format!("Could not open {folder}: {e}"))
 }
 
-/// What a phone calls this computer. `hostname` is on every system we run
+/// What the other end calls this computer. `hostname` is on every system we run
 /// on, and one without it still gets a name.
-async fn computer_name() -> String {
+pub(crate) async fn computer_name() -> String {
     let output = runner::os_command("hostname", &[]).output().await;
     let said = output
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -316,9 +319,10 @@ pub async fn remote_show_code(remote: State<'_, RemoteSession>) -> Result<Pairin
         switchboard.computer.reachable_from_anywhere(),
     )
     .await;
-    let picture = picture_of(&switchboard.computer.offer_pairing().to_code())?;
+    let text = switchboard.computer.offer_pairing().to_code();
     Ok(PairingCode {
-        picture,
+        picture: picture_of(&text)?,
+        text,
         lifetime_ms: OFFER_LIFETIME.as_millis(),
     })
 }
@@ -362,6 +366,20 @@ pub async fn remote_send(
     message: Value,
 ) -> Result<(), String> {
     remote.switchboard().await?.send(&phone_id, &message).await
+}
+
+#[tauri::command]
+pub async fn remote_save_file(name: String, data: String) -> Result<String, String> {
+    let folder = std::env::temp_dir().join("mota-editor").join("from-phone");
+    let path = run_blocking(move || phone_files::save(&folder, &name, &data)).await?;
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "The temp folder has a name that cannot be passed on.".to_owned())
+}
+
+#[tauri::command]
+pub async fn remote_read_file(path: String, within: Option<String>) -> Result<String, String> {
+    run_blocking(move || phone_files::read(&path, within.as_deref())).await
 }
 
 #[cfg(test)]
@@ -559,11 +577,12 @@ mod tests {
         assert!(picture.starts_with("data:image/svg+xml;base64,"));
         let code = PairingCode {
             picture: "p".into(),
+            text: "t".into(),
             lifetime_ms: OFFER_LIFETIME.as_millis(),
         };
         assert_eq!(
             serde_json::to_value(code).unwrap(),
-            json!({ "picture": "p", "lifetimeMs": 300_000 })
+            json!({ "picture": "p", "text": "t", "lifetimeMs": 300_000 })
         );
     }
 }

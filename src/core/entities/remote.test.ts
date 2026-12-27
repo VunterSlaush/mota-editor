@@ -12,6 +12,12 @@ describe("phoneMessage", () => {
     { type: "watch", tabId: "t1" },
     { type: "watch", tabId: null },
     { type: "send", id: "1", tabId: "t1", text: "hello" },
+    { type: "send", id: "1", tabId: "t1", text: "look", files: ["f1", "f2"] },
+    { type: "send", id: "1", tabId: "t1", text: "", files: ["f1"] },
+    { type: "file", id: "f1", tabId: "t1", name: "a.png", data: "aGk=" },
+    { type: "open", id: "1", tabId: "t1", path: "docs/slides.html" },
+    { type: "find", id: "1", tabId: "t1", text: "slides" },
+    { type: "find", id: "1", tabId: "t1", text: "" },
     { type: "stop", id: "1", tabId: "t1" },
     { type: "approve", id: "1", tabId: "t1", requestId: "r", optionId: "allow" },
     { type: "reply", id: "1", tabId: "t1", requestId: "r", answers: { q: "yes" } },
@@ -27,6 +33,18 @@ describe("phoneMessage", () => {
     ["a command without an id", { type: "stop", tabId: "t1" }],
     ["an empty prompt", { type: "send", id: "1", tabId: "t1", text: "" }],
     ["a prompt that is not text", { type: "send", id: "1", tabId: "t1", text: {} }],
+    [
+      "files that are not ids",
+      { type: "send", id: "1", tabId: "t1", text: "look", files: [{ path: "/etc" }] },
+    ],
+    [
+      "a prompt with neither text nor files",
+      { type: "send", id: "1", tabId: "t1", text: "", files: [] },
+    ],
+    ["opening nothing", { type: "open", id: "1", tabId: "t1", path: "" }],
+    ["looking for what is not text", { type: "find", id: "1", tabId: "t1", text: 1 }],
+    ["a file without a name", { type: "file", id: "f1", tabId: "t1", data: "aGk=" }],
+    ["an empty file", { type: "file", id: "f1", tabId: "t1", name: "a", data: "" }],
     [
       "an approval without a choice",
       { type: "approve", id: "1", tabId: "t", requestId: "r" },
@@ -90,6 +108,22 @@ describe("foldChat", () => {
       changes: [{ index: 3, message: said("z", "other") }],
     } as const;
     expect(foldChat(chat, other)?.messages.map((m) => m.id)).toEqual(["z"]);
+  });
+
+  it("keeps what is queued until it hears otherwise", () => {
+    const queued = [{ text: "then this" }];
+    const waiting = foldChat(chat, { ...update([]), queued });
+    expect(waiting?.queued).toEqual(queued);
+    expect(waiting?.messages).toEqual(chat.messages);
+    const later = foldChat(waiting, update([{ index: 4, more: " and" }]));
+    expect(later?.queued).toEqual(queued);
+    expect(foldChat(later, { ...update([]), queued: [] })?.queued).toEqual([]);
+  });
+
+  it("takes nothing queued along to another tab", () => {
+    const waiting = { ...chat, queued: [{ text: "then this" }] };
+    const other = { type: "chat", tabId: "t2", first: 0, count: 0, changes: [] } as const;
+    expect(foldChat(waiting, other)?.queued).toBeUndefined();
   });
 
   it("waits for the whole chat when it only has news of a part", () => {

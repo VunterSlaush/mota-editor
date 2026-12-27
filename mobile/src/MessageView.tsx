@@ -1,4 +1,4 @@
-import { type MouseEvent, memo, useState } from "react";
+import { memo } from "react";
 import { permissionOptionHint } from "../../src/core/entities/approval";
 import { checkLink, needsThisComputer } from "../../src/core/entities/linkCheck";
 import type { ToolCallContent } from "../../src/core/entities/message";
@@ -9,7 +9,10 @@ import { Markdown } from "../../src/ui/components/MarkdownLite";
 import { QuestionCard } from "../../src/ui/components/QuestionCard";
 import { openExternalLink } from "../../src/ui/externalLink";
 import { fileName } from "../../src/ui/fileName";
-import type { Ask } from "./App";
+import { documentsIn } from "./chatItems";
+import { FileButtons } from "./FilesScreen";
+import type { Ask } from "./follower";
+import { Words } from "./Words";
 
 interface Props {
   readonly message: RemoteMessage;
@@ -19,12 +22,23 @@ interface Props {
   readonly ask: Ask;
 }
 
-export function MessageView({ message, tabId, answering, ask }: Props) {
+interface MessageProps extends Props {
+  /** Null when the computer cannot be asked for files. */
+  readonly onOpenFile: ((path: string) => void) | null;
+}
+
+export function MessageView(props: MessageProps) {
+  const { message, tabId, answering, ask, onOpenFile } = props;
   switch (message.role) {
     case "user":
-      return <div className="line line--user">{message.text}</div>;
+      return (
+        <div className="line line--user">
+          {message.text}
+          {message.files && <small>{message.files.join(", ")}</small>}
+        </div>
+      );
     case "assistant":
-      return <Said text={message.text} />;
+      return <Words text={message.text} onOpenFile={onOpenFile} />;
     case "approval":
       return (
         <ApprovalCard message={message} tabId={tabId} answering={answering} ask={ask} />
@@ -52,41 +66,42 @@ export function MessageView({ message, tabId, answering, ask }: Props) {
   }
 }
 
-/** The agent's words. Links in them open, except to the computer's own pages. */
-const Said = memo(function Said({ text }: { text: string }) {
-  const [isOutOfReach, setIsOutOfReach] = useState(false);
-  const holdBack = (event: MouseEvent) => {
-    const link = (event.target as Element).closest("a");
-    if (!link) return;
-    const isOnComputer = needsThisComputer(link.href);
-    setIsOutOfReach(isOnComputer);
-    if (!isOnComputer) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  return (
-    <div className="said" onClickCapture={holdBack}>
-      <Markdown text={text} />
-      {isOutOfReach && <p className="note">That page only opens on your computer.</p>}
-    </div>
-  );
-});
+/** More than these would push the answer off the screen. */
+const DOCUMENTS_SHOWN = 3;
 
-/** What the agent did, in one line until it is opened. */
-export const Steps = memo(function Steps({ steps }: { steps: readonly RemoteMessage[] }) {
+interface StepsProps {
+  readonly steps: readonly RemoteMessage[];
+  readonly onOpenFile: ((path: string) => void) | null;
+  readonly onAllFiles: () => void;
+}
+
+/** What the agent did, in one line until it is opened, and what it made. */
+export const Steps = memo(function Steps({ steps, onOpenFile, onAllFiles }: StepsProps) {
   const last = steps[steps.length - 1];
+  const documents = onOpenFile ? documentsIn(steps) : [];
+  const unshown = documents.length - DOCUMENTS_SHOWN;
   return (
-    <details className="steps">
-      <summary>
-        {steps.length === 1 ? "1 step" : `${steps.length} steps`}
-        <span>{last.role === "thought" ? "Thinking" : last.text}</span>
-      </summary>
-      {steps.map((step) => (
-        <p key={step.id} className={`step step--${step.toolStatus ?? step.role}`}>
-          {step.text}
-        </p>
-      ))}
-    </details>
+    <>
+      <details className="steps">
+        <summary>
+          {steps.length === 1 ? "1 step" : `${steps.length} steps`}
+          <span>{last.role === "thought" ? "Thinking" : last.text}</span>
+        </summary>
+        {steps.map((step) => (
+          <p key={step.id} className={`step step--${step.toolStatus ?? step.role}`}>
+            {step.text}
+          </p>
+        ))}
+      </details>
+      {onOpenFile && (
+        <FileButtons paths={documents.slice(0, DOCUMENTS_SHOWN)} onOpen={onOpenFile} />
+      )}
+      {unshown > 0 && (
+        <button type="button" className="quiet" onClick={onAllFiles}>
+          {unshown === 1 ? "1 more file" : `${unshown} more files`}
+        </button>
+      )}
+    </>
   );
 });
 

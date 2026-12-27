@@ -300,6 +300,7 @@ export function App({ context }: { context: AppContext }) {
       showCode: () => context.remoteControl.showCode(),
       hideCode: () => void context.remoteControl.hideCode(),
       forget: (phoneId: string) => void context.remoteControl.forget(phoneId),
+      openOtherComputers: () => context.openOtherComputers(),
     }),
     [context],
   );
@@ -624,9 +625,9 @@ export function App({ context }: { context: AppContext }) {
       {askingPhone && (
         <ConfirmDialog
           key={askingPhone.id}
-          title={`Let “${askingPhone.name || "a phone"}” control Mota?`}
-          message="It just scanned your code. From now on it can read every open tab, send prompts and answer approvals, until you remove it in Settings. If it isn't yours, cancel."
-          confirmLabel="Accept phone"
+          title={`Let “${askingPhone.name || "a device"}” control Mota?`}
+          message="It just used your code. From now on it can read every open tab, send prompts and answer approvals, until you remove it in Settings. If it isn't yours, cancel."
+          confirmLabel="Accept"
           onCancel={() => void context.remoteControl.decline(askingPhone.id)}
           onConfirm={() => void context.remoteControl.accept(askingPhone.id)}
         />

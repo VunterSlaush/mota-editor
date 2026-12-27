@@ -29,3 +29,9 @@ export function chatItems(messages: readonly RemoteMessage[]): ChatItem[] {
   }
   return items;
 }
+
+/** What the agent made to be looked at, the newest first. */
+export function documentsIn(messages: readonly RemoteMessage[]): readonly string[] {
+  const made = messages.flatMap(({ documents }) => documents ?? []);
+  return [...new Set(made.reverse())];
+}

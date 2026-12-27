@@ -1303,6 +1303,9 @@ export class DemoZoom implements ZoomPort {
 export class DemoWindow implements WindowPort {
   onCloseRequested(): void {}
   async close(): Promise<void> {}
+  async openOtherComputers(): Promise<void> {
+    window.open("/other-computers.html", "_blank", "width=520,height=820");
+  }
 }
 
 /**
@@ -1346,6 +1349,7 @@ export class DemoRemote implements RemotePort {
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path fill="#fff" d="M0 0h9v9H0z"/><path d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1zM5 5h1v1H5zM7 7h1v1H7zM6 6h1v1H6z"/></svg>';
     return {
       picture: `data:image/svg+xml,${encodeURIComponent(picture)}`,
+      text: "mota-remote:1:demo",
       lifetimeMs: 300_000,
     };
   }
@@ -1363,4 +1367,12 @@ export class DemoRemote implements RemotePort {
   async forget(): Promise<void> {}
 
   async send(): Promise<void> {}
+
+  async saveFile(name: string): Promise<string> {
+    return `/demo/from-phone/${name}`;
+  }
+
+  async readFile(): Promise<string> {
+    return btoa("# A file");
+  }
 }

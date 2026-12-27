@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ComputerMessage, RemoteTab } from "../../src/core/entities/remote";
 import {
   follow,
-  initialPhoneState,
   type LinkState,
+  newPhoneState,
   type PhoneEvent,
   type PhoneState,
   unanswered,
@@ -13,9 +13,9 @@ const online: LinkState = { state: "online", computer: "Desk" };
 const offline: LinkState = { state: "offline", computer: "Desk", why: "asleep" };
 
 const after = (...events: PhoneEvent[]): PhoneState =>
-  events.reduce(follow, initialPhoneState);
+  events.reduce(follow, newPhoneState("Desk"));
 
-const link = (state: LinkState | null): PhoneEvent => ({
+const link = (state: LinkState): PhoneEvent => ({
   type: "linkChanged",
   link: state,
 });
@@ -72,14 +72,15 @@ describe("the phone", () => {
     expect(now.tabs).toHaveLength(1);
   });
 
+  it("knows what the computer can be asked, which an older one does not say", () => {
+    expect(after(listed("t1")).accepts).toEqual([]);
+    const now = after(heard({ type: "tabs", tabs: [], accepts: ["file"] }));
+    expect(now.accepts).toEqual(["file"]);
+  });
+
   it("counts connections, however often the same one reports", () => {
     const now = after(link(online), link(online), link(offline), link(online));
     expect(now.connection).toBe(2);
-  });
-
-  it("forgets everything with the computer", () => {
-    const now = after(link(online), listed("t1"), opened("t1"), link(null));
-    expect(now).toEqual(initialPhoneState);
   });
 
   it("knows what to ask again after a break", () => {
@@ -99,6 +100,6 @@ describe("the phone", () => {
 
   it("skips what a newer computer says that it does not know", () => {
     const news = { type: "news" } as unknown as ComputerMessage;
-    expect(after(heard(news))).toEqual(initialPhoneState);
+    expect(after(heard(news))).toEqual(newPhoneState("Desk"));
   });
 });

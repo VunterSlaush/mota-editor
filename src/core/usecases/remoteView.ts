@@ -1,4 +1,5 @@
 import { landsInBypass } from "../entities/approval";
+import { isDocument } from "../entities/document";
 import type {
   ApprovalOption,
   ApprovalState,
@@ -10,9 +11,10 @@ import type {
   ChatChange,
   GuardedWork,
   RemoteMessage,
+  RemoteQueuedPrompt,
   RemoteTab,
 } from "../entities/remote";
-import type { TabState } from "../state/appState";
+import type { QueuedPrompt, TabState } from "../state/appState";
 import { runRow } from "./runsOverview";
 
 /** Longer than anyone reads on a phone, and short enough to send again. */
@@ -45,19 +47,30 @@ export function remoteMessage(
   message: ChatMessage,
   chat: readonly ChatMessage[],
 ): RemoteMessage {
-  const { id, role, text, toolName, toolCall, approval, question, link } = message;
+  const { id, role, text, attachments, toolName, toolCall, approval, question, link } =
+    message;
   const guarded = guardedWork(message, chat);
+  const documents = documentsMade(toolCall);
   return {
     id,
     role,
     text: shortened(text),
+    ...(attachments ? { files: attachments.map(nameOf) } : {}),
     ...(toolName ? { toolName } : {}),
     ...(toolCall ? { toolStatus: toolCall.status } : {}),
+    ...(documents.length > 0 ? { documents } : {}),
     ...(approval ? { approval: remoteApproval(approval) } : {}),
     ...(guarded ? { guarded } : {}),
     ...(question ? { question } : {}),
     ...(link ? { link } : {}),
   };
+}
+
+export function remoteQueue(queued: readonly QueuedPrompt[]): RemoteQueuedPrompt[] {
+  return queued.map(({ prompt, attachments }) => ({
+    text: shortened(prompt),
+    ...(attachments.length > 0 ? { files: attachments.map(nameOf) } : {}),
+  }));
 }
 
 /**
@@ -66,6 +79,15 @@ export function remoteMessage(
  */
 export function optionsForPhone(approval: ApprovalState): readonly ApprovalOption[] {
   return approval.options.filter((option) => !landsInBypass(option.optionId));
+}
+
+function documentsMade(call: ToolCallState | undefined): readonly string[] {
+  if (call?.toolKind !== "edit" || call.status !== "completed") return [];
+  return call.locations.map(({ path }) => path).filter(isDocument);
+}
+
+function nameOf(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
 }
 
 function remoteApproval(approval: ApprovalState): ApprovalState {

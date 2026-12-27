@@ -9,83 +9,142 @@ import {
 import { newProject } from "../../src/core/entities/project";
 import type { ComputerMessage, PhoneMessage } from "../../src/core/entities/remote";
 import type { RemoteEvents, RemotePort } from "../../src/core/ports/remotePort";
-import { defaultSettings, projectDefaults } from "../../src/core/state/appState";
+import { defaultSettings, projectDefaults, tabById } from "../../src/core/state/appState";
 import { Store } from "../../src/core/state/store";
 import { type PhoneActions, RunPhoneCommand } from "../../src/core/usecases/phoneCommand";
+import { AnswerPhoneQuestion } from "../../src/core/usecases/phoneQuestion";
 import { RemoteControl } from "../../src/core/usecases/remoteControl";
+import type { CodeScanner, Computers, KnownComputer, ReadPart } from "./computers";
+import { DEMO_FILES } from "./demoFiles";
+import { preparePart } from "./page";
 import type { LinkState } from "./phoneState";
-import type { RemoteComputer } from "./remoteComputer";
 
 const PHONE = { id: "demo", name: "This browser" };
 const STREAM_MS = 60;
+/** How often the real link reports on itself. */
+const REPORT_MS = 2_000;
 
 /**
- * Stands in for a computer in a plain browser, where there is no Rust. All
- * that is made up is the agent: the tabs live in the desktop app's own
- * store, and pass through its own remote control on the way here.
+ * Stands in for the computers in a plain browser, where there is no Rust.
+ * Each code pairs the next of the two.
  */
-export class DemoComputer implements RemoteComputer {
-  private readonly store = new Store();
-  private events: RemoteEvents | null = null;
-  private onLink: (link: LinkState) => void = () => {};
-  private onMessage: (message: ComputerMessage) => void = () => {};
+export class DemoComputers implements Computers {
+  private readonly desks = new Map<string, DemoDesk>();
+  private onLink: (id: string, link: LinkState) => void = () => {};
+  private onMessage: (id: string, message: ComputerMessage) => void = () => {};
 
-  constructor() {
-    fillWithTabs(this.store);
-    const commands = new RunPhoneCommand(this.store, demoAgent(this.store));
-    void new RemoteControl(this.store, this.port(), commands, {
-      execute: async () => undefined,
-    }).turnOn();
-  }
+  constructor(readonly scanner: CodeScanner | null) {}
 
   async listen(
-    onLink: (link: LinkState) => void,
-    onMessage: (message: ComputerMessage) => void,
+    onLink: (id: string, link: LinkState) => void,
+    onMessage: (id: string, message: ComputerMessage) => void,
   ): Promise<void> {
     this.onLink = onLink;
     this.onMessage = onMessage;
   }
 
-  async resume(): Promise<string | null> {
-    return null;
+  async known(): Promise<readonly KnownComputer[]> {
+    return [];
   }
 
-  async scanCode(): Promise<string | null> {
-    return "demo";
-  }
-
-  async cancelScan(): Promise<void> {}
-
-  async pair(): Promise<void> {
+  async pair(): Promise<KnownComputer> {
     await pause(800);
-    this.connect();
+    const name = this.desks.size === 0 ? "Demo computer" : "Windows PC";
+    const desk = new DemoDesk(
+      name,
+      (link) => this.onLink(name, link),
+      (message) => this.onMessage(name, message),
+    );
+    this.desks.set(name, desk);
+    return { id: name, name };
   }
 
-  async say(message: PhoneMessage): Promise<void> {
-    this.events?.received(PHONE.id, asSent(message));
+  async follow(id: string): Promise<void> {
+    this.desks.get(id)?.connect();
   }
 
-  /** Coming back to the page plays a short break in the connection. */
+  async say(id: string, message: PhoneMessage): Promise<void> {
+    this.desks.get(id)?.hear(asSent(message));
+  }
+
+  async forget(id: string): Promise<void> {
+    this.desks.get(id)?.disconnect();
+    this.desks.delete(id);
+  }
+
   async wake(): Promise<void> {
-    if (!this.events) return;
-    this.events.disconnected(PHONE.id);
-    this.onLink({ state: "connecting", computer: "Demo computer" });
+    await Promise.all([...this.desks.values()].map((desk) => desk.takeABreak()));
+  }
+
+  /** Without the files next to it: only the real app has an address for them. */
+  async showPage(path: string, read: ReadPart): Promise<string> {
+    const page = preparePart(path, await read(path));
+    return URL.createObjectURL(new Blob([page], { type: "text/html" }));
+  }
+}
+
+/** The camera, always on a code. */
+export const demoScanner: CodeScanner = {
+  scan: async () => "demo",
+  cancel: async () => undefined,
+};
+
+/**
+ * One computer. All that is made up is the agent: the tabs live in the
+ * desktop app's own store, and pass through its own remote control on the
+ * way here.
+ */
+class DemoDesk {
+  private readonly store = new Store();
+  private events: RemoteEvents | null = null;
+  private reports: ReturnType<typeof setInterval> | undefined;
+
+  constructor(
+    private readonly name: string,
+    private readonly onLink: (link: LinkState) => void,
+    private readonly onMessage: (message: ComputerMessage) => void,
+  ) {
+    fillWithTabs(this.store);
+    const port = this.port();
+    const commands = new RunPhoneCommand(this.store, demoAgent(this.store), port);
+    const files = { execute: async () => Object.keys(DEMO_FILES) };
+    const questions = new AnswerPhoneQuestion(this.store, files, port);
+    void new RemoteControl(this.store, port, commands, questions, {
+      execute: async () => undefined,
+    }).turnOn();
+  }
+
+  hear(message: PhoneMessage): void {
+    this.events?.received(PHONE.id, message);
+  }
+
+  /** What coming back to the page plays: a short break in the connection. */
+  async takeABreak(): Promise<void> {
+    this.disconnect();
+    this.onLink({ state: "connecting", computer: this.name });
     await pause(400);
     this.connect();
   }
 
-  async forget(): Promise<void> {
-    this.events?.disconnected(PHONE.id);
+  connect(): void {
+    this.report();
+    this.reports = setInterval(() => this.report(), REPORT_MS);
+    this.events?.connected(PHONE);
   }
 
-  private connect(): void {
+  private report(): void {
+    const roundTripMs = 3 + Math.round(Math.random() * 4);
     this.onLink({
       state: "online",
-      computer: "Demo computer",
+      computer: this.name,
       route: "direct",
-      roundTripMs: 4,
+      roundTripMs,
     });
-    this.events?.connected(PHONE);
+  }
+
+  disconnect(): void {
+    clearInterval(this.reports);
+    this.events?.disconnected(PHONE.id);
   }
 
   private port(): RemotePort {
@@ -95,7 +154,7 @@ export class DemoComputer implements RemoteComputer {
         return [];
       },
       stop: async () => undefined,
-      showCode: async () => ({ picture: "", lifetimeMs: 0 }),
+      showCode: async () => ({ picture: "", text: "", lifetimeMs: 0 }),
       hideCode: async () => undefined,
       accept: async () => undefined,
       decline: async () => undefined,
@@ -103,6 +162,16 @@ export class DemoComputer implements RemoteComputer {
       send: async (_phoneId, message) => {
         await pause(5);
         this.onMessage(asSent(message));
+      },
+      saveFile: async (name) => {
+        await pause(1_200);
+        return `/tmp/${name}`;
+      },
+      readFile: async (path) => {
+        await pause(300);
+        const content = DEMO_FILES[path.replace("/work/shop/", "")];
+        if (content === undefined) throw `${path} is not in this project.`;
+        return btoa(String.fromCharCode(...new TextEncoder().encode(content)));
       },
     };
   }
@@ -128,6 +197,13 @@ function fillWithTabs(store: Store): void {
   say("shop", toolCallMessage("t1", "read", "Read package.json", "completed"));
   say("shop", toolCallMessage("t2", "execute", "npm run build", "failed"));
   say("shop", assistantMessage(EXAMPLE_ANSWER));
+  say("shop", userMessage("Make me slides about it, and write down what you did."));
+  const write = toolCallMessage("t4", "edit", "Write docs/slides.html", "completed");
+  const locations = ["docs/slides.html", "docs/notes.md"].map((path) => ({
+    path: `/work/shop/${path}`,
+  }));
+  say("shop", { ...write, toolCall: { ...write.toolCall!, locations } });
+  say("shop", assistantMessage(MADE_SLIDES));
 
   const edit = toolCallMessage("t3", "edit", "Edit src/price.ts", "pending");
   const diff = {
@@ -139,6 +215,12 @@ function fillWithTabs(store: Store): void {
   say("website", userMessage("The prices are wrong."));
   say("website", { ...edit, toolCall: { ...edit.toolCall!, content: [diff] } });
   store.dispatch({ type: "chat/busyChanged", tabId: "website", busy: true, at: 1 });
+  store.dispatch({
+    type: "chat/promptQueued",
+    tabId: "website",
+    prompt: "Then add a test for it, written on the computer.",
+    attachments: ["/work/website/prices.csv"],
+  });
   say(
     "website",
     approvalMessage("Edit src/price.ts", {
@@ -201,6 +283,8 @@ npm install --save-dev vite && npm run build -- --mode production --logLevel inf
 
 See [the guide](https://vite.dev/guide/), then open [the shop](http://localhost:4173).`;
 
+const MADE_SLIDES = `The slides are in \`docs/slides.html\`, with [notes](docs/notes.md) and a \`docs/report.pdf\` to print. The fix is in \`src/price.ts:2\`; run \`npm run build\` to see it.`;
+
 /** Repeats what it is told, a word at a time. */
 function demoAgent(store: Store): PhoneActions {
   const isBusy = (tabId: string) =>
@@ -212,26 +296,38 @@ function demoAgent(store: Store): PhoneActions {
     setBusy(tabId, true);
     await pause(600);
     const words = text.toLowerCase() === "long" ? "A long answer. ".repeat(80) : text;
-    for (const word of `You said: ${words}`.split(" ")) {
+    store.dispatch({
+      type: "chat/messageAppended",
+      tabId,
+      message: assistantMessage("You said: "),
+    });
+    for (const word of words.split(" ")) {
       if (!isBusy(tabId)) return;
       store.dispatch({ type: "chat/assistantDelta", tabId, text: `${word} ` });
       await pause(STREAM_MS);
     }
     setBusy(tabId, false);
+    await sendNext(tabId);
+  };
+  const send = async (tabId: string, prompt: string, attachments: readonly string[]) => {
+    store.dispatch({
+      type: "chat/messageAppended",
+      tabId,
+      message: userMessage(prompt, attachments),
+    });
+    await reply(tabId, prompt || "nothing");
+  };
+  const sendNext = async (tabId: string) => {
+    const [next] = tabById(store.getState(), tabId)?.queued ?? [];
+    if (!next) return;
+    store.dispatch({ type: "chat/queueShifted", tabId });
+    await send(tabId, next.prompt, next.attachments);
   };
   return {
     sendPrompt: {
-      execute: async (tabId, prompt) => {
-        if (isBusy(tabId)) {
-          store.dispatch({ type: "chat/promptQueued", tabId, prompt, attachments: [] });
-          return;
-        }
-        store.dispatch({
-          type: "chat/messageAppended",
-          tabId,
-          message: userMessage(prompt),
-        });
-        await reply(tabId, prompt);
+      execute: async (tabId, prompt, attachments = []) => {
+        if (!isBusy(tabId)) return send(tabId, prompt, attachments);
+        store.dispatch({ type: "chat/promptQueued", tabId, prompt, attachments });
       },
     },
     cancelTurn: { execute: async (tabId) => setBusy(tabId, false) },

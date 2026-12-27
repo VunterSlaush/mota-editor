@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { newProject } from "../entities/project";
-import type { ComputerMessage, PhoneCommand } from "../entities/remote";
+import type { ComputerMessage, PhoneCommand, PhoneQuestion } from "../entities/remote";
 import type { RemoteEvents, RemotePort } from "../ports/remotePort";
 import { type AppSettings, defaultSettings, projectDefaults } from "../state/appState";
 import { Store } from "../state/store";
@@ -24,7 +24,7 @@ class FakeRemote implements RemotePort {
     this.calls.push("stop");
   }
   async showCode() {
-    return { picture: "data:,", lifetimeMs: 1 };
+    return { picture: "data:,", text: "", lifetimeMs: 1 };
   }
   async hideCode() {
     this.calls.push("hide");
@@ -41,6 +41,13 @@ class FakeRemote implements RemotePort {
   }
   async send(_phoneId: string, message: ComputerMessage) {
     this.sent.push(message);
+  }
+
+  async saveFile() {
+    return "/tmp/file";
+  }
+  async readFile() {
+    return "";
   }
 
   answers() {
@@ -77,7 +84,14 @@ describe("RemoteControl", () => {
     store.dispatch({ type: "tab/opened", project });
     port = new FakeRemote();
     commands = new CountingCommands();
-    remote = new RemoteControl(store, port, commands, {
+    const questions = {
+      answer: async ({ id }: PhoneQuestion): Promise<ComputerMessage> => ({
+        type: "found",
+        id,
+        paths: ["a.md"],
+      }),
+    };
+    remote = new RemoteControl(store, port, commands, questions, {
       execute: async (patch: Partial<AppSettings>) =>
         store.dispatch({ type: "settings/changed", patch }),
     });
@@ -203,6 +217,16 @@ describe("RemoteControl", () => {
       await settled();
       expect(commands.ran).toEqual([SEND]);
       expect(port.answers()).toEqual([{ type: "answer", id: "c1" }]);
+    });
+
+    it("has its question answered, each time it asks", async () => {
+      const question = { type: "find", id: "q1", tabId: "t1", text: "a" };
+      port.events?.received("p1", question);
+      port.events?.received("p1", question);
+      await settled();
+      const answer = { type: "found", id: "q1", paths: ["a.md"] };
+      expect(port.sent.slice(1)).toEqual([answer, answer]);
+      expect(commands.ran).toEqual([]);
     });
 
     it("is not listened to when it says something else", async () => {

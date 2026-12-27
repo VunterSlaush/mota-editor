@@ -5,6 +5,7 @@ import { Store } from "../state/store";
 import { QuitApp } from "./quitApp";
 
 class FakeWindow implements WindowPort {
+  async openOtherComputers(): Promise<void> {}
   handler: (() => void) | null = null;
   closed = 0;
   onCloseRequested(handler: () => void): void {

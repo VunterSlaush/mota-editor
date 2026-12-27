@@ -2,12 +2,13 @@ import {
   type ComputerMessage,
   foldChat,
   type PhoneCommand,
+  type PhoneRequest,
   type RemoteChat,
   type RemoteTab,
 } from "../../src/core/entities/remote";
 
 /**
- * What the screen shows, and how it changes. No React and no Tauri, so
+ * What a screen shows of one computer, and how it changes. No React and no Tauri, so
  * that losing the connection can be tested without losing one.
  */
 
@@ -30,31 +31,35 @@ export interface SentCommand {
 }
 
 export interface PhoneState {
-  readonly link: LinkState | null;
+  readonly link: LinkState;
   /** Goes up each time the link opens: a new one has heard nothing yet. */
   readonly connection: number;
   /** Null until the computer has listed them. */
   readonly tabs: readonly RemoteTab[] | null;
+  /** What the computer can be asked, as far as it says. */
+  readonly accepts: readonly PhoneRequest[];
   readonly openTabId: string | null;
   readonly chat: RemoteChat | null;
   readonly sent: readonly SentCommand[];
 }
 
 export type PhoneEvent =
-  | { readonly type: "linkChanged"; readonly link: LinkState | null }
+  | { readonly type: "linkChanged"; readonly link: LinkState }
   | { readonly type: "heard"; readonly message: ComputerMessage }
   | { readonly type: "tabOpened"; readonly tabId: string | null }
   | { readonly type: "asked"; readonly command: PhoneCommand }
   | { readonly type: "refusalRead"; readonly id: string };
 
-export const initialPhoneState: PhoneState = {
-  link: null,
+/** Of a computer that is known, and not heard of yet. */
+export const newPhoneState = (computer: string): PhoneState => ({
+  link: { state: "connecting", computer },
   connection: 0,
   tabs: null,
+  accepts: [],
   openTabId: null,
   chat: null,
   sent: [],
-};
+});
 
 export function follow(now: PhoneState, event: PhoneEvent): PhoneState {
   switch (event.type) {
@@ -77,16 +82,15 @@ export function unanswered(now: PhoneState): readonly PhoneCommand[] {
   return now.sent.filter(({ refused }) => !refused).map(({ command }) => command);
 }
 
-function withLink(now: PhoneState, link: LinkState | null): PhoneState {
-  if (link === null) return initialPhoneState;
-  const opens = link.state === "online" && now.link?.state !== "online";
+function withLink(now: PhoneState, link: LinkState): PhoneState {
+  const opens = link.state === "online" && now.link.state !== "online";
   return { ...now, link, connection: opens ? now.connection + 1 : now.connection };
 }
 
 function withHeard(now: PhoneState, message: ComputerMessage): PhoneState {
   switch (message.type) {
     case "tabs":
-      return withTabs(now, message.tabs);
+      return withTabs({ ...now, accepts: message.accepts ?? [] }, message.tabs);
     case "chat":
       return message.tabId === now.openTabId
         ? { ...now, chat: foldChat(now.chat, message) }

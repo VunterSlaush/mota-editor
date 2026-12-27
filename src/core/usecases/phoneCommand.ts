@@ -2,6 +2,7 @@ import { commandConfigKey, leadingCommand } from "../entities/commandConfig";
 import { sequenceSteps } from "../entities/commandSequence";
 import { pendingApproval, pendingLink, pendingQuestion } from "../entities/message";
 import type { PhoneCommand } from "../entities/remote";
+import type { RemotePort } from "../ports/remotePort";
 import type { AppSettings, TabState } from "../state/appState";
 import type { Store } from "../state/store";
 import type { CancelTurn } from "./cancelTurn";
@@ -19,11 +20,16 @@ export interface PhoneActions {
   readonly respondLink: Pick<RespondLink, "execute">;
 }
 
+type FileCommand = Extract<PhoneCommand, { type: "file" }>;
+type CardOrStop = Exclude<PhoneCommand, { type: "send" | "file" }>;
+
 const TAB_CLOSED = "That tab is closed on your computer.";
 const NO_LONGER_WAITING = "This was already answered, or the agent moved on.";
 const ONLY_ON_THE_COMPUTER = "This can only be chosen on your computer.";
 const CHANGES_PERMISSION =
   "This command changes what the tab may do without asking. Run it on your computer.";
+const NOT_SAVED = "The file could not be saved on your computer.";
+const FILE_MISSING = "A file did not reach your computer. Attach it again.";
 const FAILED = "The agent did not get it. Look at the tab on your computer.";
 
 /**
@@ -34,13 +40,21 @@ const FAILED = "The agent did not get it. Look at the tab on your computer.";
  * is asked first, and the phone gets an answer either way.
  */
 export class RunPhoneCommand {
+  /** The path each file is getting, by the id it was sent under. A prompt
+   *  can arrive before the file it names is written. */
+  private readonly files = new Map<string, Promise<string>>();
+
   constructor(
     private readonly store: Store,
     private readonly actions: PhoneActions,
+    private readonly port: Pick<RemotePort, "saveFile">,
   ) {}
 
   /** Resolves to the reason it was refused, or undefined for none. */
   async execute(command: PhoneCommand): Promise<string | undefined> {
+    if (command.type === "file") return this.keep(command);
+    const files = command.type === "send" ? await this.pathsOf(command.files) : [];
+    if (!files) return FILE_MISSING;
     const { tabs, settings } = this.store.getState();
     const tab = tabs.find((open) => open.project.id === command.tabId);
     if (!tab) return TAB_CLOSED;
@@ -50,7 +64,7 @@ export class RunPhoneCommand {
       // Not waited for: starting an agent takes seconds, and how it goes is
       // said in the chat, which the phone is looking at.
       void this.actions.sendPrompt
-        .execute(command.tabId, command.text)
+        .execute(command.tabId, command.text, files)
         .catch(() => undefined);
       return undefined;
     }
@@ -60,7 +74,25 @@ export class RunPhoneCommand {
     );
   }
 
-  private carryOut(command: Exclude<PhoneCommand, { type: "send" }>): Promise<void> {
+  private keep({ id, name, data }: FileCommand): Promise<string | undefined> {
+    const saving = this.port.saveFile(name, data);
+    this.files.set(id, saving);
+    return saving.then(
+      () => undefined,
+      () => NOT_SAVED,
+    );
+  }
+
+  /** Null when one of them is not here. */
+  private async pathsOf(ids: readonly string[] = []): Promise<readonly string[] | null> {
+    const paths = await Promise.all(
+      ids.map((id) => this.files.get(id)?.catch(() => undefined)),
+    );
+    const found = paths.filter((path) => path !== undefined);
+    return found.length === ids.length ? found : null;
+  }
+
+  private carryOut(command: CardOrStop): Promise<void> {
     const { tabId } = command;
     switch (command.type) {
       case "stop":
@@ -84,7 +116,7 @@ export class RunPhoneCommand {
 }
 
 function refusalOf(
-  command: PhoneCommand,
+  command: Exclude<PhoneCommand, FileCommand>,
   tab: TabState,
   settings: AppSettings,
 ): string | undefined {

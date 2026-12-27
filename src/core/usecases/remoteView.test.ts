@@ -54,6 +54,34 @@ describe("remoteMessage", () => {
     });
   });
 
+  it("names the files of a prompt, and not where they are", () => {
+    const prompt = userMessage("look", ["/Users/me/secret/a.png", "C:\\work\\b.pdf"]);
+    expect(remoteMessage(prompt, [prompt])).toEqual({
+      id: prompt.id,
+      role: "user",
+      text: "look",
+      files: ["a.png", "b.pdf"],
+    });
+  });
+
+  it("offers the documents a tool call made, once they are there", () => {
+    const paths = ["/w/slides.html", "/w/style.css", "/w/notes.md"];
+    const call = toolCallMessage("c1", "edit", "Write 3 files", "in_progress");
+    const at = (status: string, toolKind = "edit") => {
+      const toolCall = {
+        ...call.toolCall!,
+        status,
+        toolKind,
+        locations: paths.map((path) => ({ path })),
+      };
+      const message = { ...call, toolCall };
+      return remoteMessage(message, [message]).documents;
+    };
+    expect(at("in_progress")).toBeUndefined();
+    expect(at("completed")).toEqual(["/w/slides.html", "/w/notes.md"]);
+    expect(at("completed", "read")).toBeUndefined();
+  });
+
   it("offers every choice but the ones that stop all questions", () => {
     const card = approvalMessage("Run the plan?", {
       requestId: "r1",
@@ -129,7 +157,7 @@ describe("chatChanges", () => {
   });
 
   it("sends nothing for a change a phone does not show", () => {
-    const stamped = { ...ask, attachments: ["/work/shop/a.png"] };
+    const stamped = { ...ask, turn: { sentAt: 1, mode: "agent", permission: "ask" } };
     expect(chatChanges([ask, answer], [stamped, answer], 0)).toEqual([]);
   });
 

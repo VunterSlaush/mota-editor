@@ -5,6 +5,8 @@ import type { ComputerMessage } from "../entities/remote";
 export interface PairingCode {
   /** The picture, as something an `img` can show. */
   readonly picture: string;
+  /** The same as text, for a computer that has no camera. */
+  readonly text: string;
   readonly lifetimeMs: number;
 }
 
@@ -37,4 +39,9 @@ export interface RemotePort {
   forget(phoneId: string): Promise<void>;
   /** Resolves when the connection can take more; rejects when it is gone. */
   send(phoneId: string, message: ComputerMessage): Promise<void>;
+  /** Keeps a file a phone sent (base64), and resolves to its full path. */
+  saveFile(name: string, data: string): Promise<string>;
+  /** Reads a file (base64) that has to be in the folder `within`, or
+   *  anywhere when that is null. Rejects with a sentence for the user. */
+  readFile(path: string, within: string | null): Promise<string>;
 }

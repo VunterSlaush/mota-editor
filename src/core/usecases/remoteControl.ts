@@ -1,9 +1,15 @@
 import type { PairedPhone } from "../entities/pairedPhone";
-import { type PhoneCommand, phoneMessage } from "../entities/remote";
+import {
+  type ComputerMessage,
+  type PhoneCommand,
+  type PhoneMessage,
+  phoneMessage,
+} from "../entities/remote";
 import type { PairingCode, RemotePort } from "../ports/remotePort";
 import type { RemotePhone, RemoteState } from "../state/appState";
 import type { Store } from "../state/store";
 import type { RunPhoneCommand } from "./phoneCommand";
+import type { AnswerPhoneQuestion } from "./phoneQuestion";
 import { PhoneSession } from "./phoneSession";
 import type { UpdateSettings } from "./switchTab";
 
@@ -30,6 +36,7 @@ export class RemoteControl {
     private readonly store: Store,
     private readonly port: RemotePort,
     private readonly commands: Pick<RunPhoneCommand, "execute">,
+    private readonly questions: Pick<AnswerPhoneQuestion, "answer">,
     private readonly updateSettings: Pick<UpdateSettings, "execute">,
   ) {}
 
@@ -137,9 +144,20 @@ export class RemoteControl {
     }
     // The session is looked up again afterwards: by then the phone may be
     // back on another one, waiting for this answer.
-    void this.outcomeOf(phoneId, message).then((refused) =>
-      this.sessions.get(phoneId)?.answer(message.id, refused),
+    void this.answerTo(phoneId, message).then((answer) =>
+      this.sessions.get(phoneId)?.answer(answer),
     );
+  }
+
+  private async answerTo(
+    phoneId: string,
+    asked: Exclude<PhoneMessage, { type: "watch" }>,
+  ): Promise<ComputerMessage> {
+    if (asked.type === "open" || asked.type === "find") {
+      return this.questions.answer(asked);
+    }
+    const refused = await this.outcomeOf(phoneId, asked);
+    return { type: "answer", id: asked.id, ...(refused ? { refused } : {}) };
   }
 
   private outcomeOf(phoneId: string, command: PhoneCommand): Promise<string | undefined> {

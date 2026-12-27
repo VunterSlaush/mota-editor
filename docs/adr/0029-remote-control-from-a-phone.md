@@ -45,26 +45,29 @@ our own to get wrong. The code both ends need is one crate,
 computer's key, a one-time secret, and where it can be reached now. It works
 once and expires after five minutes, and the computer asks before accepting
 the phone. From then on the phone's own key is what lets it in. A phone
-keeps a list of computers, so one phone can serve a Mac and a Windows PC.
+follows every computer it is paired with, and so can another computer
+(ADR-0031).
 
 **What a phone may do is a list, and it is short:** read tabs and chats,
-send, stop, answer approvals, questions, plans and links. It gets no
-terminal, no settings, no MCP headers, and cannot change a tab's permission
-level. Remote control is off until it is turned on, says so on screen while
-it is on, and a phone can be removed at any time.
+send, stop, answer approvals, questions, plans and links, and open the
+project's files (ADR-0030). It gets no terminal, no settings, no MCP headers,
+and cannot change a tab's permission level. Remote control is off until it is
+turned on, says so on screen while it is on, and a phone can be removed at any
+time.
 
 ## How it is put together
 
 | Part | Where | What it decides |
 |---|---|---|
 | What the two ends say | `src/core/entities/remote.ts` | The wire format. The phone app imports it. |
-| What a phone sees | `usecases/remoteView.ts` | Tabs in the computer's order, chats without tool output |
+| What a phone sees | `usecases/remoteView.ts` | Tabs in the computer's order, chats without tool output, and the prompts queued behind the turn |
 | What a phone may do | `usecases/phoneCommand.ts` | Each command is checked against live state, and refused with a reason |
+| What a phone may look at | `usecases/phoneQuestion.ts` | Files of the project, and those the agent pointed to (ADR-0030) |
 | One connected phone | `usecases/phoneSession.ts` | What it has been told, and what comes next |
 | Who is connected | `usecases/remoteControl.ts` | On and off, pairing, a command carried out once |
 | The network | `src-tauri/src/remote_session.rs` | Passes messages on unread, keeps the key and the list of phones |
 
-Five choices in there are worth knowing:
+Seven choices in there are worth knowing:
 
 - **Updates follow the link, not a clock.** The next one is sent when the
   one before was taken, and holds everything that changed since. A slow link
@@ -78,6 +81,13 @@ Five choices in there are worth knowing:
   refused, also as a step of a sequence.
 - **A phone that wakes up asks for its chat again.** The answer shows whether
   the link survived, which silence cannot.
+- **A file travels ahead of its prompt**, as a command of its own, and the
+  prompt names it. It is on its way while the user still types, and is sent
+  again by itself when the link breaks. The computer writes it to the temp
+  folder, where pasted images go too, so agents get a path as always. The
+  phone shrinks pictures first, and 10 MB is the limit.
+- **The computer says what it can be asked**, so that a newer phone does not
+  offer what an older computer would ignore.
 - **A development build keeps its own key**, because it may run beside the
   installed app and two ends with one key take each other's phones.
 
@@ -119,12 +129,12 @@ Each ends with something that can be tried.
    panel with the QR code and the paired phones. Still to do: check it on
    Windows with the window minimised for ten minutes.
 3. **The phone app.** Built: tabs, live chat, send and stop, approvals,
-   questions, plans, and links. A link opens in the phone's browser, unless
-   its page is on the computer or its sign-in ends there (`localhost`): that
-   one can only be declined. One computer per phone for now.
+   questions, plans, links, pictures or files with a prompt, and opening the
+   project's files. A link opens in the phone's browser, unless its page is on
+   the computer or its sign-in ends there (`localhost`): that one can only be
+   declined.
 4. **Links that fail.** Every row of the table above, each with a test.
-5. **Later.** Notifications while the phone app is closed, pictures from the
-   phone, other users.
+5. **Later.** Notifications while the phone app is closed, other users.
 
 ## Consequences
 

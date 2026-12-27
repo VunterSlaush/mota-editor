@@ -2699,15 +2699,11 @@ dependencies = [
 name = "mota-remote"
 version = "0.1.0"
 dependencies = [
- "remote-link",
- "serde",
- "serde_json",
+ "remote-view",
  "tauri",
  "tauri-build",
  "tauri-plugin-barcode-scanner",
  "tauri-plugin-opener",
- "tempfile",
- "tokio",
 ]
 
 [[package]]
@@ -3797,6 +3793,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "remote-view"
+version = "0.1.0"
+dependencies = [
+ "remote-link",
+ "serde",
+ "serde_json",
+ "tauri",
 ]
 
 [[package]]

@@ -3,15 +3,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use remote_link::{
-    connect, retry_waits, ConnectError, Endpoint, Introduction, Link, LinkMonitor, RouteKind,
-};
+use iroh::Endpoint;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::{interval, sleep, sleep_until, Instant};
 
+use crate::link::{Link, LinkMonitor, RouteKind};
 use crate::memory::KnownComputer;
+use crate::phone::{connect, retry_waits, ConnectError, Introduction};
 
 const ROUTE_CHECK: Duration = Duration::from_secs(2);
 
@@ -19,6 +19,9 @@ const ROUTE_CHECK: Duration = Duration::from_secs(2);
 /// phone freezes an app it hides, so the link may have died unnoticed, and
 /// iroh would take up to half a minute to be sure of it.
 const PROOF_OF_LIFE: Duration = Duration::from_secs(3);
+
+/// How many messages may wait for one that takes long to send.
+const QUEUED_MESSAGES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
@@ -46,16 +49,17 @@ pub enum LinkState {
     },
 }
 
-/// Where news of the link goes.
+/// Where news of the computers goes. Each is told apart by its id.
 pub trait Screen: Clone + Send + Sync + 'static {
-    fn link_changed(&self, state: LinkState);
-    fn message(&self, message: Value);
+    fn link_changed(&self, computer_id: &str, state: LinkState);
+    fn message(&self, computer_id: &str, message: Value);
 }
 
-pub struct Session<S> {
+pub(crate) struct Session<S> {
     pub endpoint: Endpoint,
     pub computer: KnownComputer,
-    pub phone_name: String,
+    /// What this end calls itself.
+    pub own_name: String,
     pub to_send: mpsc::Receiver<Value>,
     pub on_screen_again: Arc<Notify>,
     pub screen: S,
@@ -63,7 +67,7 @@ pub struct Session<S> {
 
 impl<S: Screen> Session<S> {
     /// Starts with the link that pairing opened, when there is one. Ends
-    /// only when the computer refuses this phone.
+    /// only when the computer refuses this device.
     pub async fn stay_connected(mut self, opened: Option<Link>) {
         if let Some(link) = opened {
             self.converse(link).await;
@@ -76,7 +80,7 @@ impl<S: Screen> Session<S> {
     /// Tries until it gets through, or is told not to.
     async fn reach(&self) -> Result<Link, ConnectError> {
         let introduction = Introduction {
-            name: self.phone_name.clone(),
+            name: self.own_name.clone(),
             secret: None,
         };
         let computer = || self.computer.name.clone();
@@ -86,7 +90,7 @@ impl<S: Screen> Session<S> {
                 _ = sleep(waits.next().unwrap_or_default()) => {}
                 _ = self.on_screen_again.notified() => waits = retry_waits(),
             }
-            self.screen.link_changed(LinkState::Connecting {
+            self.show(LinkState::Connecting {
                 computer: computer(),
             });
             let address = self.computer.address.clone();
@@ -101,7 +105,7 @@ impl<S: Screen> Session<S> {
             match attempt {
                 Err(refused @ ConnectError::Refused(_)) => {
                     let why = refused.to_string();
-                    self.screen.link_changed(LinkState::Refused {
+                    self.show(LinkState::Refused {
                         computer: computer(),
                         why,
                     });
@@ -109,7 +113,7 @@ impl<S: Screen> Session<S> {
                 }
                 Err(why) => {
                     let why = why.to_string();
-                    self.screen.link_changed(LinkState::Offline {
+                    self.show(LinkState::Offline {
                         computer: computer(),
                         why,
                     });
@@ -131,13 +135,28 @@ impl<S: Screen> Session<S> {
         // was not answered, so sending these too would only repeat it.
         while self.to_send.try_recv().is_ok() {}
 
+        // On its own, so that a large file on a slow link does not keep the
+        // loop below from noticing that the link is dead.
+        let (queue, mut queued) = mpsc::channel(QUEUED_MESSAGES);
+        let sending = tokio::spawn({
+            let monitor = monitor.clone();
+            async move {
+                while let Some(message) = queued.recv().await {
+                    if outbox.send(&message).await.is_err() {
+                        monitor.close();
+                    }
+                }
+            }
+        });
+
         let heard = Arc::new(Notify::new());
         let hearing = tokio::spawn({
             let (heard, screen) = (heard.clone(), self.screen.clone());
+            let id = self.computer.id();
             async move {
                 while let Ok(message) = inbox.receive().await {
                     heard.notify_one();
-                    screen.message(message);
+                    screen.message(&id, message);
                 }
             }
         });
@@ -147,11 +166,11 @@ impl<S: Screen> Session<S> {
         loop {
             tokio::select! {
                 _ = monitor.closed() => break,
-                _ = route_check.tick() => self.screen.link_changed(self.online(&monitor)),
+                _ = route_check.tick() => self.show(self.online(&monitor)),
                 Some(message) = self.to_send.recv() => {
-                    if outbox.send(&message).await.is_err() {
-                        break;
-                    }
+                    // Full means the link is stuck. The screen says it again
+                    // on the next one.
+                    let _ = queue.try_send(message);
                 }
                 _ = self.on_screen_again.notified() => {
                     give_up_at = Some(Instant::now() + PROOF_OF_LIFE);
@@ -161,7 +180,12 @@ impl<S: Screen> Session<S> {
             }
         }
         monitor.close();
+        sending.abort();
         hearing.abort();
+    }
+
+    fn show(&self, state: LinkState) {
+        self.screen.link_changed(&self.computer.id(), state);
     }
 
     fn online(&self, monitor: &LinkMonitor) -> LinkState {
@@ -184,7 +208,7 @@ async fn until(moment: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use remote_link::{within_this_machine, Arrival, Arrivals, ComputerEnd, SecretKey};
+    use crate::{within_this_machine, Arrival, Arrivals, ComputerEnd, SecretKey};
     use serde_json::json;
     use tokio::time::timeout;
 
@@ -198,10 +222,10 @@ mod tests {
     struct FakeScreen(mpsc::UnboundedSender<Shown>);
 
     impl Screen for FakeScreen {
-        fn link_changed(&self, state: LinkState) {
+        fn link_changed(&self, _: &str, state: LinkState) {
             let _ = self.0.send(Shown::Link(state));
         }
-        fn message(&self, message: Value) {
+        fn message(&self, _: &str, message: Value) {
             let _ = self.0.send(Shown::Message(message));
         }
     }
@@ -264,7 +288,7 @@ mod tests {
         let session = Session {
             endpoint,
             computer,
-            phone_name: "Pocket".into(),
+            own_name: "Pocket".into(),
             to_send,
             on_screen_again: on_screen_again.clone(),
             screen: FakeScreen(shown_to),
@@ -333,6 +357,22 @@ mod tests {
         hand.on_screen_again.notify_one();
         let again = timeout(PROOF_OF_LIFE * 3, desk.next_phone()).await;
         assert!(again.expect("it kept the silent link").is_some());
+    }
+
+    #[tokio::test]
+    async fn back_on_screen_an_upload_that_got_stuck_does_not_hold_it_up() {
+        let phone = a_phone().await;
+        let (mut desk, known) = a_desk(&SecretKey::generate(), &phone).await;
+        let mut hand = a_session(phone, known);
+        let _never_reads = desk.next_phone().await.unwrap();
+        hand.sees_online().await;
+
+        let more_than_the_link_buffers = json!("x".repeat(12 * 1024 * 1024));
+        hand.say.send(more_than_the_link_buffers).await.unwrap();
+        sleep(Duration::from_millis(500)).await;
+        hand.on_screen_again.notify_one();
+        let again = timeout(PROOF_OF_LIFE * 2, desk.next_phone()).await;
+        assert!(again.expect("it waited for the upload").is_some());
     }
 
     #[tokio::test]

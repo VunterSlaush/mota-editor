@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { WindowPort } from "../../core/ports/windowPort";
 
@@ -27,5 +28,9 @@ export class TauriWindow implements WindowPort {
 
   async close(): Promise<void> {
     await getCurrentWindow().destroy();
+  }
+
+  openOtherComputers(): Promise<void> {
+    return invoke("open_other_computers");
   }
 }

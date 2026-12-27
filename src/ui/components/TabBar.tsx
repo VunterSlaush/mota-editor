@@ -168,7 +168,7 @@ export function TabBar({
 function RemoteSign({ remote, onOpen }: { remote: RemoteState; onOpen: () => void }) {
   if (remote.status !== "on") return null;
   const here = remote.phones.filter((phone) => phone.connected);
-  const who = here.map((phone) => phone.name || "a phone").join(", ");
+  const who = here.map((phone) => phone.name || "a device").join(", ");
   const title =
     here.length > 0 ? `Remote control: ${who} connected` : "Remote control is on";
   return (

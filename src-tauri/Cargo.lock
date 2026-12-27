@@ -2742,6 +2742,7 @@ dependencies = [
  "portable-pty",
  "qrcode",
  "remote-link",
+ "remote-view",
  "serde",
  "serde_json",
  "tauri",
@@ -3952,7 +3953,18 @@ dependencies = [
  "qrcode",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "remote-view"
+version = "0.1.0"
+dependencies = [
+ "remote-link",
+ "serde",
+ "serde_json",
+ "tauri",
 ]
 
 [[package]]

@@ -28,6 +28,20 @@ class RecordingActions implements PhoneActions {
   }
 }
 
+/** Keeps files where a test can look, and fails when told to. */
+class FakeFiles {
+  readonly saved: string[][] = [];
+  failing = false;
+
+  async saveFile(name: string, data: string): Promise<string> {
+    // Slower than a prompt that comes right behind it.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (this.failing) throw new Error("No space left on device");
+    this.saved.push([name, data]);
+    return `/tmp/${name}`;
+  }
+}
+
 const ALLOW = { optionId: "allow", name: "Allow", kind: "allow_once" };
 const BYPASS = {
   optionId: "exit-plan-bypass",
@@ -38,6 +52,7 @@ const BYPASS = {
 describe("RunPhoneCommand", () => {
   let store: Store;
   let actions: RecordingActions;
+  let files: FakeFiles;
   let commands: RunPhoneCommand;
 
   beforeEach(() => {
@@ -45,7 +60,8 @@ describe("RunPhoneCommand", () => {
     const project = newProject("t1", "/work/shop", projectDefaults(defaultSettings));
     store.dispatch({ type: "tab/opened", project });
     actions = new RecordingActions();
-    commands = new RunPhoneCommand(store, actions);
+    files = new FakeFiles();
+    commands = new RunPhoneCommand(store, actions, files);
   });
 
   const send = (text: string): PhoneCommand => ({
@@ -70,7 +86,43 @@ describe("RunPhoneCommand", () => {
 
   it("sends a prompt to the tab it names", async () => {
     expect(await commands.execute(send("fix the build"))).toBeUndefined();
-    expect(actions.calls).toEqual([["send", "t1", "fix the build"]]);
+    expect(actions.calls).toEqual([["send", "t1", "fix the build", []]]);
+  });
+
+  describe("files", () => {
+    const file = (id: string): PhoneCommand => ({
+      type: "file",
+      id,
+      tabId: "t1",
+      name: `${id}.png`,
+      data: "aGk=",
+    });
+    const withFiles = (...ids: string[]): PhoneCommand => ({
+      type: "send",
+      id: "c1",
+      tabId: "t1",
+      text: "look",
+      files: ids,
+    });
+
+    it("go with the prompt that names them, even right behind them", async () => {
+      const saving = commands.execute(file("f1"));
+      expect(await commands.execute(withFiles("f1"))).toBeUndefined();
+      expect(await saving).toBeUndefined();
+      expect(files.saved).toEqual([["f1.png", "aGk="]]);
+      expect(actions.calls).toEqual([["send", "t1", "look", ["/tmp/f1.png"]]]);
+    });
+
+    it("that never arrived hold the prompt back", async () => {
+      expect(await commands.execute(withFiles("f1"))).toMatch(/attach it again/i);
+      expect(actions.calls).toEqual([]);
+    });
+
+    it("that could not be saved are refused, and so is the prompt", async () => {
+      files.failing = true;
+      expect(await commands.execute(file("f1"))).toMatch(/could not be saved/i);
+      expect(await commands.execute(withFiles("f1"))).toMatch(/attach it again/i);
+    });
   });
 
   it("does not keep the phone waiting for the agent to start", async () => {

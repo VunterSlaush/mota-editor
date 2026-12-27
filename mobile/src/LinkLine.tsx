@@ -1,11 +1,17 @@
 import type { LinkState } from "./phoneState";
 
+interface Props {
+  readonly link: LinkState;
+  /** Begins with the computer's name, where nothing else says it. */
+  readonly isNamed?: boolean;
+}
+
 /** How the computer is reached at this moment, in a few words. */
-export function LinkLine({ link }: { link: LinkState }) {
+export function LinkLine({ link, isNamed = false }: Props) {
   return (
     <small className={`link-line link-line--${link.state}`}>
       <span className="dot" />
-      {describe(link)}
+      <span>{isNamed ? `${link.computer} · ${describe(link)}` : describe(link)}</span>
     </small>
   );
 }

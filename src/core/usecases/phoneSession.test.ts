@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { assistantMessage, type ChatMessage, userMessage } from "../entities/message";
 import { newProject } from "../entities/project";
-import { type ComputerMessage, foldChat, type RemoteChat } from "../entities/remote";
+import {
+  type ComputerMessage,
+  foldChat,
+  PHONE_REQUESTS,
+  type RemoteChat,
+} from "../entities/remote";
 import { defaultSettings, projectDefaults, tabById } from "../state/appState";
 import { Store } from "../state/store";
 import { OPENING_MESSAGES, PhoneSession } from "./phoneSession";
@@ -80,6 +85,10 @@ describe("PhoneSession", () => {
     expect(phone.kinds()).toEqual(["tabs", "tabs"]);
   });
 
+  it("says what it can be asked, for a phone that is newer or older", () => {
+    expect(phone.heard[0]).toMatchObject({ accepts: PHONE_REQUESTS });
+  });
+
   it("sends a chat only to a phone that has it open", async () => {
     say(userMessage("hello"));
     await settled();
@@ -109,7 +118,7 @@ describe("PhoneSession", () => {
   it("opens an empty chat as an empty chat", async () => {
     session.watch("t1");
     await settled();
-    expect(phone.chat).toEqual({ tabId: "t1", first: 0, messages: [] });
+    expect(phone.chat).toEqual({ tabId: "t1", first: 0, messages: [], queued: [] });
   });
 
   it("follows an answer as it is written, sending only what is new", async () => {
@@ -120,6 +129,51 @@ describe("PhoneSession", () => {
     await settled();
     expect(phone.heard.at(-1)).toMatchObject({ changes: [{ index: 0, more: " two" }] });
     expect(phone.texts()).toEqual(["One two"]);
+  });
+
+  describe("with prompts waiting behind the turn", () => {
+    const queue = (prompt: string, attachments: string[] = []) =>
+      store.dispatch({ type: "chat/promptQueued", tabId: "t1", prompt, attachments });
+
+    it("sends them with the chat, wherever they were written", async () => {
+      say(userMessage("hello"));
+      queue("then this", ["/tmp/a.png"]);
+      session.watch("t1");
+      await settled();
+      expect(phone.chat?.queued).toEqual([{ text: "then this", files: ["a.png"] }]);
+      queue("and that");
+      await settled();
+      expect(phone.chat?.queued?.map(({ text }) => text)).toEqual([
+        "then this",
+        "and that",
+      ]);
+      expect(phone.texts()).toEqual(["hello"]);
+    });
+
+    it("turns one into a message in the same update", async () => {
+      queue("then this");
+      session.watch("t1");
+      await settled();
+      phone.heard.length = 0;
+      store.dispatch({ type: "chat/queueShifted", tabId: "t1" });
+      say(userMessage("then this"));
+      await settled();
+      expect(phone.kinds()).toEqual(["tabs", "chat"]);
+      expect(phone.chat?.queued).toEqual([]);
+      expect(phone.texts()).toEqual(["then this"]);
+    });
+
+    it("does not repeat them while an answer is written", async () => {
+      queue("then this");
+      say(assistantMessage("one"));
+      session.watch("t1");
+      await settled();
+      phone.heard.length = 0;
+      store.dispatch({ type: "chat/assistantDelta", tabId: "t1", text: " two" });
+      await settled();
+      expect(phone.heard.at(-1)).not.toHaveProperty("queued");
+      expect(phone.chat?.queued).toHaveLength(1);
+    });
   });
 
   it("sends a slow phone one large update instead of many small ones", async () => {
@@ -179,8 +233,8 @@ describe("PhoneSession", () => {
     store.dispatch({ type: "tab/labelChanged", tabId: "t1", label: "Shop" });
     await settled();
     store.dispatch({ type: "tab/labelChanged", tabId: "t1", label: "Shop 2" });
-    session.answer("c1", undefined);
-    session.answer("c2", "No.");
+    session.answer({ type: "answer", id: "c1" });
+    session.answer({ type: "answer", id: "c2", refused: "No." });
     phone.speedUp();
     await settled();
     expect(phone.heard.slice(-3)).toMatchObject([

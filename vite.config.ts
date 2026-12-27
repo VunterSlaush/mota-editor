@@ -29,5 +29,7 @@ export default defineConfig({
   build: {
     target: "es2022",
     outDir: "dist",
+    // The second is the window that follows other computers (ADR-0031).
+    rollupOptions: { input: ["index.html", "other-computers.html"] },
   },
 });

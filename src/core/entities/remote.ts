@@ -40,6 +40,10 @@ export interface RemoteMessage {
   readonly id: string;
   readonly role: MessageRole;
   readonly text: string;
+  /** The names of the files that came with a prompt. */
+  readonly files?: readonly string[];
+  /** The paths of what a tool call made to be looked at: pages, slides. */
+  readonly documents?: readonly string[];
   readonly toolName?: string;
   readonly toolStatus?: ToolCallState["status"];
   /** Carries only the options a phone may choose. */
@@ -49,6 +53,13 @@ export interface RemoteMessage {
   readonly guarded?: GuardedWork;
   readonly question?: QuestionState;
   readonly link?: LinkState;
+}
+
+/** A prompt written while the agent was busy, on either end. */
+export interface RemoteQueuedPrompt {
+  readonly text: string;
+  /** The names of its files. */
+  readonly files?: readonly string[];
 }
 
 export interface GuardedWork {
@@ -69,13 +80,30 @@ export interface ChatUpdate {
   /** How long the whole chat is now. */
   readonly count: number;
   readonly changes: readonly ChatChange[];
+  /** What waits behind the running turn, in order. Left out when it is as
+   *  it was, and by a computer older than this. */
+  readonly queued?: readonly RemoteQueuedPrompt[];
 }
 
 export type ComputerMessage =
-  | { readonly type: "tabs"; readonly tabs: readonly RemoteTab[] }
+  | {
+      readonly type: "tabs";
+      readonly tabs: readonly RemoteTab[];
+      /** What this computer can be asked. A phone can be newer than it. */
+      readonly accepts?: readonly PhoneRequest[];
+    }
   | ChatUpdate
   /** What came of a command. No `refused` means it was carried out. */
-  | { readonly type: "answer"; readonly id: string; readonly refused?: string };
+  | { readonly type: "answer"; readonly id: string; readonly refused?: string }
+  /** The answer to `open`: the file in base64, or why not. */
+  | {
+      readonly type: "file";
+      readonly id: string;
+      readonly data?: string;
+      readonly refused?: string;
+    }
+  /** The answer to `find`. */
+  | { readonly type: "found"; readonly id: string; readonly paths: readonly string[] };
 
 /**
  * What a phone may ask for. The list is the permission: anything that is
@@ -90,6 +118,16 @@ export type PhoneCommand =
       readonly id: string;
       readonly tabId: string;
       readonly text: string;
+      /** The ids under which its files were sent before it. */
+      readonly files?: readonly string[];
+    }
+  | {
+      readonly type: "file";
+      readonly id: string;
+      readonly tabId: string;
+      readonly name: string;
+      /** In base64. */
+      readonly data: string;
     }
   | { readonly type: "stop"; readonly id: string; readonly tabId: string }
   | {
@@ -115,9 +153,44 @@ export type PhoneCommand =
       readonly action: "accept" | "decline";
     };
 
+/**
+ * What a phone may want to know. Nothing changes by it, so unlike a command
+ * it can be asked twice.
+ */
+export type PhoneQuestion =
+  | {
+      readonly type: "open";
+      readonly id: string;
+      readonly tabId: string;
+      /** In the project, or one that the chat points to. */
+      readonly path: string;
+    }
+  | {
+      readonly type: "find";
+      readonly id: string;
+      readonly tabId: string;
+      /** Part of a file's name. "" for all of them. */
+      readonly text: string;
+    };
+
+export type PhoneRequest = (PhoneCommand | PhoneQuestion)["type"];
+
+export const PHONE_REQUESTS: readonly PhoneRequest[] = [
+  "send",
+  "file",
+  "stop",
+  "approve",
+  "reply",
+  "link",
+  "open",
+  "find",
+];
+
 export type PhoneMessage =
   /** Which chat is open on the phone. Null when it shows the list. */
-  { readonly type: "watch"; readonly tabId: string | null } | PhoneCommand;
+  | { readonly type: "watch"; readonly tabId: string | null }
+  | PhoneCommand
+  | PhoneQuestion;
 
 /**
  * Reads what came off the wire, or null for anything that is not a message
@@ -132,8 +205,16 @@ export function phoneMessage(raw: unknown): PhoneMessage | null {
     return tabId === null || isText(tabId) ? { type, tabId } : null;
   }
   if (!isText(id) || !isText(tabId)) return null;
-  if (type === "send") {
-    return isText(from.text) ? { type, id, tabId, text: from.text } : null;
+  if (type === "send") return prompt(id, tabId, from);
+  if (type === "file") {
+    const { name, data } = from;
+    return isText(name) && isText(data) ? { type, id, tabId, name, data } : null;
+  }
+  if (type === "open") {
+    return isText(from.path) ? { type, id, tabId, path: from.path } : null;
+  }
+  if (type === "find") {
+    return typeof from.text === "string" ? { type, id, tabId, text: from.text } : null;
   }
   if (type === "stop") return { type, id, tabId };
   if (!isText(requestId)) return null;
@@ -149,6 +230,19 @@ export function phoneMessage(raw: unknown): PhoneMessage | null {
     return action === "accept" || action === "decline" ? { type, ...card, action } : null;
   }
   return null;
+}
+
+/** Files are enough without a word, as they are on the computer. */
+function prompt(
+  id: string,
+  tabId: string,
+  { text, files = [] }: Record<string, unknown>,
+): PhoneCommand | null {
+  if (typeof text !== "string" || !Array.isArray(files) || !files.every(isText)) {
+    return null;
+  }
+  if (text === "" && files.length === 0) return null;
+  return { type: "send", id, tabId, text, ...(files.length > 0 ? { files } : {}) };
 }
 
 function isText(value: unknown): value is string {
@@ -169,6 +263,8 @@ export interface RemoteChat {
   readonly tabId: string;
   readonly first: number;
   readonly messages: readonly RemoteMessage[];
+  /** Undefined when the computer does not say. */
+  readonly queued?: readonly RemoteQueuedPrompt[];
 }
 
 /**
@@ -189,5 +285,6 @@ export function foldChat(chat: RemoteChat | null, update: ChatUpdate): RemoteCha
       messages[at] = { ...messages[at], text: messages[at].text + change.more };
     }
   }
-  return { tabId, first, messages };
+  const queued = update.queued ?? (continues ? chat.queued : undefined);
+  return { tabId, first, messages, ...(queued ? { queued } : {}) };
 }

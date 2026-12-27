@@ -1,5 +1,5 @@
 [workspace]
-members = ["agent-core", "remote-link"]
+members = ["agent-core", "remote-link", "remote-view"]
 
 [package]
 name = "mota-editor"
@@ -25,6 +25,8 @@ portable-pty = "0.9"
 # Remote control from a phone, off until the user turns it on: the
 # connection, and the code to scan. See docs/adr/0029-remote-control-from-a-phone.md.
 remote-link = { path = "remote-link" }
+# Following other computers from this one: docs/adr/0031.
+remote-view = { path = "remote-view" }
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 
 # macOS draws its own dock badge — a red pill, whatever the state is —

@@ -1,8 +1,8 @@
 import type { ChatMessage } from "../entities/message";
-import type { ComputerMessage } from "../entities/remote";
-import { type AppState, tabById } from "../state/appState";
+import { type ComputerMessage, PHONE_REQUESTS } from "../entities/remote";
+import { type AppState, type QueuedPrompt, tabById } from "../state/appState";
 import type { Store } from "../state/store";
-import { chatChanges, remoteTabs } from "./remoteView";
+import { chatChanges, remoteQueue, remoteTabs } from "./remoteView";
 
 /** How much of a chat a phone gets when it opens one, from the end. */
 export const OPENING_MESSAGES = 200;
@@ -13,6 +13,7 @@ interface HeldChat {
   readonly tabId: string;
   readonly first: number;
   readonly messages: readonly ChatMessage[];
+  readonly queued: readonly QueuedPrompt[];
 }
 
 /**
@@ -55,9 +56,9 @@ export class PhoneSession {
     this.catchUp();
   }
 
-  /** Tells the phone what came of a command. */
-  answer(id: string, refused: string | undefined): void {
-    this.answers.push({ type: "answer", id, ...(refused ? { refused } : {}) });
+  /** Something the phone waits for: it goes before the rest. */
+  answer(message: ComputerMessage): void {
+    this.answers.push(message);
     this.catchUp();
   }
 
@@ -97,25 +98,28 @@ export class PhoneSession {
     const asText = JSON.stringify(listed);
     if (asText === this.tabsSent) return null;
     this.tabsSent = asText;
-    return { type: "tabs", tabs: listed };
+    return { type: "tabs", tabs: listed, accepts: PHONE_REQUESTS };
   }
 
   private nextChat(): ComputerMessage | null {
-    const messages =
-      this.watching && tabById(this.store.getState(), this.watching)?.messages;
-    if (!this.watching || !messages || messages === this.chat?.messages) return null;
+    const tab = this.watching && tabById(this.store.getState(), this.watching);
+    if (!this.watching || !tab) return null;
+    const { messages, queued } = tab;
+    if (messages === this.chat?.messages && queued === this.chat.queued) return null;
     const held = this.chat && isContinued(this.chat, messages) ? this.chat : null;
     const first = held?.first ?? Math.max(0, messages.length - OPENING_MESSAGES);
     const changes = chatChanges(held?.messages ?? [], messages, first);
     const isSameLength = held?.messages.length === messages.length;
-    this.chat = { tabId: this.watching, first, messages };
-    if (isSameLength && changes.length === 0) return null;
+    const isSameQueue = held?.queued === queued;
+    this.chat = { tabId: this.watching, first, messages, queued };
+    if (isSameLength && isSameQueue && changes.length === 0) return null;
     return {
       type: "chat",
       tabId: this.watching,
       first,
       count: messages.length,
       changes,
+      ...(isSameQueue ? {} : { queued: remoteQueue(queued) }),
     };
   }
 }

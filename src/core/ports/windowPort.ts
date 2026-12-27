@@ -1,8 +1,8 @@
 /**
- * Ports layer — the application window itself.
+ * Ports layer — the application's windows.
  *
- * Only the one gesture the app has to answer rather than obey: the OS
- * close button. Everything the window does that is purely cosmetic
+ * Only the one gesture the app has to answer rather than obey, the OS
+ * close button, and the one other window there is. Everything the window does that is purely cosmetic
  * (title, size, position) stays the shell's business.
  */
 export interface WindowPort {
@@ -19,4 +19,7 @@ export interface WindowPort {
 
   /** Close for real. */
   close(): Promise<void>;
+
+  /** Bring up the window that follows other computers (ADR-0031). */
+  openOtherComputers(): Promise<void>;
 }

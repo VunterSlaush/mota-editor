@@ -1,4 +1,10 @@
-import { ArrowsClockwise, DeviceMobile, QrCode } from "@phosphor-icons/react";
+import {
+  ArrowsClockwise,
+  Copy,
+  Desktop,
+  DeviceMobile,
+  QrCode,
+} from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import type { PairingCode } from "../../core/ports/remotePort";
 import type { RemotePhone, RemoteState } from "../../core/state/appState";
@@ -11,12 +17,15 @@ export interface RemoteView {
   readonly showCode: () => Promise<PairingCode>;
   readonly hideCode: () => void;
   readonly forget: (phoneId: string) => void;
+  /** Rejects with the reason. */
+  readonly openOtherComputers: () => Promise<void>;
 }
 
 /**
- * UI — remote control from a phone: turn it on, show a code to scan, and
- * see or remove the phones that may connect. The question a new phone
- * raises is asked by `App`, over whatever is on screen.
+ * UI — remote control from a phone or another computer, both of which the
+ * code calls a phone: turn it on, show a code, and see or remove who may
+ * connect. The question a new one raises is asked by `App`, over whatever is
+ * on screen. And the way to the other computers this one controls.
  */
 export function SettingsRemote({ remote }: { remote: RemoteView }) {
   const { state } = remote;
@@ -25,15 +34,16 @@ export function SettingsRemote({ remote }: { remote: RemoteView }) {
     <div className="settings-section">
       <h2 className="settings-section__title">Remote control</h2>
       <p className="settings-section__hint">
-        See the tabs of this computer in the Mota Remote app on your phone: read chats,
-        send prompts, stop a turn, answer the agent. Whoever holds a paired phone can make
-        an agent run commands here, so pair only your own. A phone gets no terminal, no
-        settings, and cannot lift a tab's permission level.
+        See the tabs of this computer in the Mota Remote app on your phone, or in Mota on
+        another computer: read chats and files, send prompts, stop a turn, answer the
+        agent. Whoever uses a paired device can make an agent run commands here, so pair
+        only your own. It gets no terminal, no settings, and cannot lift a tab's
+        permission level.
       </p>
 
       <div className="settings-field">
         <div className="settings-field__text">
-          <span className="settings-field__label">Allow paired phones</span>
+          <span className="settings-field__label">Allow paired devices</span>
           <span className="settings-field__hint">
             {state.status === "starting"
               ? "Starting…"
@@ -46,7 +56,7 @@ export function SettingsRemote({ remote }: { remote: RemoteView }) {
               type="checkbox"
               role="switch"
               aria-checked={!isOff}
-              aria-label="Allow paired phones"
+              aria-label="Allow paired devices"
               className="switch__input"
               checked={!isOff}
               disabled={state.status === "starting"}
@@ -61,7 +71,7 @@ export function SettingsRemote({ remote }: { remote: RemoteView }) {
       {state.status === "on" && (
         <>
           <Pairing remote={remote} />
-          <h3 className="settings-section__subtitle">Paired phones</h3>
+          <h3 className="settings-section__subtitle">Paired devices</h3>
           {state.phones.length === 0 && (
             <p className="settings-section__hint">None yet.</p>
           )}
@@ -74,7 +84,31 @@ export function SettingsRemote({ remote }: { remote: RemoteView }) {
           ))}
         </>
       )}
+      <OtherComputers onOpen={remote.openOtherComputers} />
     </div>
+  );
+}
+
+function OtherComputers({ onOpen }: { onOpen: () => Promise<void> }) {
+  const [problem, setProblem] = useState<string>();
+  const open = () => {
+    setProblem(undefined);
+    onOpen().catch((failure) => setProblem(String(failure)));
+  };
+  return (
+    <>
+      <h3 className="settings-section__subtitle">Control another computer</h3>
+      <p className="settings-section__hint">
+        The other way round: follow and answer the tabs of your other computers from this
+        one, in a window of its own.
+      </p>
+      <div className="settings-section__actions">
+        <button type="button" className="tool-add" onClick={open}>
+          <Desktop size={14} /> Open other computers
+        </button>
+      </div>
+      {problem && <p className="remote-problem">{problem}</p>}
+    </>
   );
 }
 
@@ -84,7 +118,7 @@ function PhoneRow({ phone, onForget }: { phone: RemotePhone; onForget: () => voi
       <div className="extension-row__main">
         <span className="extension-row__name">
           <DeviceMobile size={16} aria-hidden="true" />
-          {phone.name || "Phone"}
+          {phone.name || "Device"}
           <span
             className={`extension-row__status ${
               phone.connected ? "extension-row__status--running" : ""
@@ -98,7 +132,7 @@ function PhoneRow({ phone, onForget }: { phone: RemotePhone; onForget: () => voi
         <button
           type="button"
           className="tool-add extension-row__action"
-          title="It has to scan a new code to connect again"
+          title="It needs a new code to connect again"
           onClick={onForget}
         >
           Remove
@@ -155,12 +189,16 @@ function Pairing({ remote }: { remote: RemoteView }) {
         <div className="remote-code__text">
           <span className="settings-field__label">Scan this with Mota Remote</span>
           <span className="settings-field__hint">
-            It works once, for five minutes. This computer then asks you before the phone
-            gets in.
+            On another computer, paste it instead: Settings, Remote control, Open other
+            computers. The code works once, for five minutes, and this computer asks you
+            before the device gets in.
           </span>
-          <button type="button" className="tool-add" onClick={load}>
-            <ArrowsClockwise size={14} /> New code
-          </button>
+          <div className="settings-section__actions">
+            <CopyCode text={shown.code.text} />
+            <button type="button" className="tool-add" onClick={load}>
+              <ArrowsClockwise size={14} /> New code
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -175,12 +213,26 @@ function Pairing({ remote }: { remote: RemoteView }) {
           onClick={load}
         >
           <QrCode size={14} />{" "}
-          {shown.kind === "loading" ? "Getting a code…" : "Pair a phone"}
+          {shown.kind === "loading" ? "Getting a code…" : "Pair a device"}
         </button>
       </div>
       {shown.kind === "nothing" && shown.note && (
         <p className="settings-section__hint">{shown.note}</p>
       )}
     </>
+  );
+}
+
+function CopyCode({ text }: { text: string }) {
+  const [isCopied, setIsCopied] = useState(false);
+  const copy = () =>
+    navigator.clipboard.writeText(text).then(
+      () => setIsCopied(true),
+      () => undefined,
+    );
+  return (
+    <button type="button" className="tool-add" onClick={() => void copy()}>
+      <Copy size={14} /> {isCopied ? "Copied" : "Copy code"}
+    </button>
   );
 }

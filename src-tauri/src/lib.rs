@@ -13,9 +13,11 @@ mod commands;
 mod extension_discovery;
 mod extension_host;
 mod fs_confine;
-mod mcp_probe;
 mod git;
 mod history_file;
+mod mcp_probe;
+mod other_computers;
+mod phone_files;
 mod project_files;
 mod provider_probe;
 mod remote_book;
@@ -37,21 +39,29 @@ use remote_session::RemoteSession;
 use shell_session::ShellSessions;
 use tauri::utils::config::BackgroundThrottlingPolicy;
 
+/// The app is local, and no page from elsewhere may take a window over:
+/// links from an agent open in the system browser instead.
+fn stays_in_app(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "tauri" | "asset" | "about")
+        || matches!(
+            url.host_str(),
+            Some("localhost") | Some("tauri.localhost") | Some("asset.localhost")
+        )
+}
+
 pub fn run() {
     // Before anything resolves a program name: a Finder-launched macOS
     // app would otherwise search launchd's bare PATH and conclude the
     // user's agent CLIs aren't installed.
     shell_env::import_login_shell_env();
 
-    tauri::Builder::default()
+    remote_view::with_pages(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         // The window is built here rather than in tauri.conf.json so a
-        // navigation guard can be attached: the app is a local SPA and
-        // the webview must never navigate to a remote origin (agent
-        // markdown links open in the system browser instead).
+        // navigation guard can be attached.
         .setup(|app| {
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+            let main = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
                 .title("Mota Editor")
                 .inner_size(1100.0, 750.0)
                 .min_inner_size(640.0, 480.0)
@@ -59,14 +69,14 @@ pub fn run() {
                 // included, and is needed most when nobody looks at it.
                 // macOS would freeze it a few minutes after it is hidden.
                 .background_throttling(BackgroundThrottlingPolicy::Disabled)
-                .on_navigation(|url| {
-                    matches!(url.scheme(), "tauri" | "asset" | "about")
-                        || matches!(
-                            url.host_str(),
-                            Some("localhost") | Some("tauri.localhost") | Some("asset.localhost")
-                        )
-                })
+                .on_navigation(stays_in_app)
                 .build()?;
+            let app = app.handle().clone();
+            main.on_window_event(move |event| {
+                if let tauri::WindowEvent::Destroyed = event {
+                    other_computers::close_with_main(&app);
+                }
+            });
             Ok(())
         })
         .manage(RunningTurns::default())
@@ -168,6 +178,17 @@ pub fn run() {
             remote_session::remote_decline_phone,
             remote_session::remote_forget_phone,
             remote_session::remote_send,
+            remote_session::remote_save_file,
+            remote_session::remote_read_file,
+            other_computers::open_other_computers,
+            remote_view::commands::computers_known,
+            remote_view::commands::computers_pair,
+            remote_view::commands::computers_follow,
+            remote_view::commands::computers_say,
+            remote_view::commands::computers_wake,
+            remote_view::commands::computers_forget,
+            remote_view::pages::can_show_pages,
+            remote_view::pages::give_page_part,
         ])
         .build(tauri::generate_context!())
         .expect("error while running mota-editor")

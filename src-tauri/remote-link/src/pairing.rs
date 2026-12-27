@@ -68,7 +68,9 @@ pub struct NotAPairingCode;
 
 impl fmt::Display for NotAPairingCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("That is not a Mota pairing code. Scan the one Mota shows on your computer.")
+        f.write_str(
+            "That is not a Mota pairing code. Use the one Mota shows on the other computer.",
+        )
     }
 }
 
@@ -127,12 +129,10 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NotPaired => {
-                "This computer does not know this phone. Scan a new code to pair again."
+                "That computer does not know this device. Pair them again with a new code."
             }
             Self::CodeExpired => "That code has expired. Show a new one on the computer.",
-            Self::Declined => {
-                "The computer did not accept this phone. Scan a new code to try again."
-            }
+            Self::Declined => "The computer did not accept this device. Try again with a new code.",
         })
     }
 }

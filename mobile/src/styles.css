@@ -48,10 +48,31 @@ main {
   position: fixed;
   inset: 0 0 auto;
   height: var(--visible-height);
+  /* With the keyboard open, iOS would let a finger move the whole page. */
+  touch-action: none;
   display: flex;
   flex-direction: column;
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* Only the lists move under a finger. */
+.lines,
+.tabs {
+  position: relative;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+/* Always a pixel too long: a list with nothing to scroll hands the drag on. */
+.lines::before,
+.tabs::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: calc(100% + 1px);
+  pointer-events: none;
 }
 
 /* The keyboard covers the bar at the bottom, so its room is not needed. */
@@ -111,6 +132,25 @@ button:disabled {
   padding: 8px 14px;
   border-radius: 10px;
   background: rgb(0 0 0 / 0.6);
+}
+
+.paste {
+  display: flex;
+  gap: 8px;
+  width: min(100%, 420px);
+  padding: 0 16px;
+}
+
+.paste input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-input);
+  color: inherit;
+  font: inherit;
 }
 
 .scan-frame {
@@ -213,6 +253,13 @@ header {
   font-variant-numeric: tabular-nums;
 }
 
+.link-line span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dot {
   flex: none;
   width: 8px;
@@ -239,6 +286,27 @@ header {
   flex-direction: column;
   gap: 8px;
   padding: 12px 12px 24px;
+}
+
+.computer {
+  flex: none;
+  display: grid;
+  gap: 8px;
+}
+
+.computer + .computer {
+  margin-top: 16px;
+}
+
+.computer > * {
+  min-width: 0;
+}
+
+.computer__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 4px;
 }
 
 .tab {
@@ -359,6 +427,11 @@ header {
   background: color-mix(in srgb, var(--accent) 35%, var(--bg));
 }
 
+.line--queued {
+  border: 1px dashed color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: transparent;
+}
+
 .line--error {
   align-self: flex-start;
   border: 1px solid color-mix(in srgb, var(--error) 55%, var(--border));
@@ -404,6 +477,142 @@ header {
   text-overflow: ellipsis;
   white-space: nowrap;
   animation: breathe 1.6s ease-in-out infinite;
+}
+
+.said .names-file {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---- A file, over the chat ---- */
+.viewer {
+  background: var(--bg);
+}
+
+.viewer input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--bg-input);
+  color: inherit;
+  font: inherit;
+}
+
+.note--alone {
+  display: grid;
+  gap: 16px;
+  margin: auto;
+  padding: 24px;
+  text-align: center;
+}
+
+.reading {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.reading > pre {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.picture {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+
+.picture img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  /* What a page is on when it says nothing itself. */
+  background: #fff;
+}
+
+.page iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: none;
+  color-scheme: light;
+  transform-origin: 0 0;
+}
+
+.turn,
+.leaving {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 8px 16px;
+}
+
+.turn button {
+  flex: 1;
+  font-size: 24px;
+}
+
+.leaving button:first-child {
+  flex: 1;
+}
+
+/* A phone on its side: all the room there is goes to the page. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .viewer header {
+    min-height: 44px;
+    padding-block: 0;
+  }
+
+  .viewer .link-line {
+    display: none;
+  }
+
+  .turn {
+    position: absolute;
+    right: env(safe-area-inset-right);
+    bottom: env(safe-area-inset-bottom);
+    left: env(safe-area-inset-left);
+    justify-content: space-between;
+    pointer-events: none;
+  }
+
+  .turn button {
+    flex: none;
+    width: 56px;
+    opacity: 0.6;
+    pointer-events: auto;
+  }
+}
+
+/* A window on a computer can be far wider than a line is easy to read. */
+@media (min-width: 900px) and (min-height: 501px) {
+  .lines,
+  .tabs,
+  .reading,
+  .composer {
+    padding-inline: calc((100% - 840px) / 2);
+  }
 }
 
 /* ---- What the agent did ---- */
@@ -761,11 +970,94 @@ header {
 /* ---- Composer ---- */
 .composer {
   flex: none;
-  display: flex;
-  align-items: flex-end;
+  display: grid;
   gap: 8px;
   padding: 8px 12px;
   border-top: 1px solid var(--border);
+}
+
+.composer > * {
+  min-width: 0;
+}
+
+.composer__line {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 20px;
+}
+
+.attach {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.files {
+  display: grid;
+  gap: 6px;
+  max-height: 25vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+}
+
+.file--refused {
+  border-color: var(--error);
+}
+
+.file img {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.file span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: normal;
+}
+
+.file button {
+  flex: none;
+  width: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
 }
 
 /* 16px is also what keeps iOS from zooming in on focus. */
@@ -780,5 +1072,8 @@ header {
   background: var(--bg-input);
   font-size: 16px;
   line-height: 1.4;
+  /* As tall as its text, without measuring it on every key. */
+  field-sizing: content;
+  overscroll-behavior: contain;
   resize: none;
 }

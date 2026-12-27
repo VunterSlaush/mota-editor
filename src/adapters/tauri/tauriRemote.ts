@@ -59,6 +59,14 @@ export class TauriRemote implements RemotePort {
   send(phoneId: string, message: ComputerMessage): Promise<void> {
     return invoke("remote_send", { phoneId, message });
   }
+
+  saveFile(name: string, data: string): Promise<string> {
+    return invoke<string>("remote_save_file", { name, data });
+  }
+
+  readFile(path: string, within: string | null): Promise<string> {
+    return invoke<string>("remote_read_file", { path, within });
+  }
 }
 
 function pass(event: WireRemoteEvent, events: RemoteEvents): void {

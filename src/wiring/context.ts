@@ -79,6 +79,7 @@ import { LoadInsights } from "../core/usecases/loadInsights";
 import { ManageExtensions } from "../core/usecases/manageExtensions";
 import { OpenProject } from "../core/usecases/openProject";
 import { RunPhoneCommand } from "../core/usecases/phoneCommand";
+import { AnswerPhoneQuestion } from "../core/usecases/phoneQuestion";
 import { QuitApp } from "../core/usecases/quitApp";
 import { RemoteControl } from "../core/usecases/remoteControl";
 import { ReorderTabs } from "../core/usecases/reorderTabs";
@@ -170,6 +171,8 @@ export interface AppContext {
   readonly loadInsights: (range: InsightsRange) => Promise<InsightsReport>;
   /** Paired phones: a second view of the same tabs. */
   readonly remoteControl: RemoteControl;
+  /** Another window, where this computer is the remote (ADR-0031). */
+  readonly openOtherComputers: () => Promise<void>;
   readonly discoverModels: DiscoverModels;
   readonly providerProbe: ProviderProbe;
   /** Measures what an MCP server's tools cost on every request. */
@@ -283,13 +286,15 @@ export function createAppContext(): AppContext {
   const respondQuestion = new RespondQuestion(store, agentGateway);
   const respondLink = new RespondLink(store, agentGateway);
   const updateSettings = new UpdateSettings(store, workspaceStore);
-  const phoneCommands = new RunPhoneCommand(store, {
+  const listProjectFiles = new ListProjectFiles(store, projectFiles);
+  const remote = inTauri ? new TauriRemote() : new DemoRemote();
+  const phoneActions = {
     sendPrompt,
     cancelTurn,
     respondPermission,
     respondQuestion,
     respondLink,
-  });
+  };
   return {
     store,
     discoverModels: new DiscoverModels(store, providerProbe),
@@ -362,7 +367,7 @@ export function createAppContext(): AppContext {
     ),
     listCommands: new ListCommands(store, commandCatalog),
     listSubagents,
-    listProjectFiles: new ListProjectFiles(store, projectFiles),
+    listProjectFiles,
     manageExtensions: new ManageExtensions(store, extensionHost, notifications),
     extensionPanels: new ExtensionPanels(extensionHost),
     shells: new Shells(store, shellPort, shellHistory),
@@ -375,10 +380,12 @@ export function createAppContext(): AppContext {
       workspaceStore,
     ),
     updateSettings,
+    openOtherComputers: () => windowPort.openOtherComputers(),
     remoteControl: new RemoteControl(
       store,
-      inTauri ? new TauriRemote() : new DemoRemote(),
-      phoneCommands,
+      remote,
+      new RunPhoneCommand(store, phoneActions, remote),
+      new AnswerPhoneQuestion(store, listProjectFiles, remote),
       updateSettings,
     ),
     providerProbe,

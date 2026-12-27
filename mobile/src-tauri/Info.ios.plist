@@ -3,7 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>NSCameraUsageDescription</key>
-  <string>To scan the pairing code on your computer.</string>
+  <string>To scan the pairing code on your computer, and to take pictures you attach.</string>
+  <!-- The system closes an app that starts filming without this. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>To record the sound of a video you attach.</string>
+  <!-- Likewise for "Save Image" where a file is shared. -->
+  <key>NSPhotoLibraryAddUsageDescription</key>
+  <string>To save a picture from your computer to your photos.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>To connect straight to your computer when it is on the same network.</string>
   <!-- iOS 27 closes an app that doesn't start up through scenes. Tauri's
