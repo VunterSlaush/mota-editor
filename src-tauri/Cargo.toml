@@ -8,11 +8,11 @@ edition = "2021"
 description = "Lightweight multi-project AI agent workbench."
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 agent-core = { path = "agent-core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
