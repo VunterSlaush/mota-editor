@@ -1,0 +1,217 @@
+/* The palette is Mota's default theme (src/ui/styles.css). */
+:root {
+  --bg: #14161a;
+  --bg-raised: #1d2026;
+  --bg-input: #22262e;
+  --border: #2c313a;
+  --text: #e6e8eb;
+  --text-dim: #8b929e;
+  --accent: #4f8cff;
+  --error: #ff6b6b;
+  --warning: #f0b429;
+  --success: #7ee2a8;
+  --visible-height: 100dvh;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-text-size-adjust: 100%;
+}
+
+/* The camera is behind the page while scanning. */
+html.scanning,
+html.scanning body {
+  background: transparent;
+}
+
+main {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--visible-height);
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* The keyboard covers the bar at the bottom, so its room is not needed. */
+html.keyboard-open main {
+  padding-bottom: 0;
+}
+
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+}
+
+button.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+button:disabled {
+  opacity: 0.45;
+}
+
+.pair,
+.scan {
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  text-align: center;
+}
+
+.pair p,
+.scan p {
+  margin: 0;
+  max-width: 30ch;
+  line-height: 1.45;
+}
+
+.pair p {
+  color: var(--text-dim);
+}
+
+.pair .problem {
+  color: var(--error);
+}
+
+.scan p {
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.6);
+}
+
+.scan-frame {
+  width: min(70vw, 300px);
+  aspect-ratio: 1;
+  border: 3px solid #fff;
+  border-radius: 24px;
+}
+
+.chat header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.who {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.who small,
+.gauge,
+.line small {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.dot.online {
+  background: var(--success);
+}
+
+.dot.offline,
+.dot.refused {
+  background: var(--error);
+}
+
+.gauge {
+  margin: 0;
+  padding: 6px 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lines {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.line {
+  margin: 0;
+  max-width: 85%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.line small {
+  display: block;
+}
+
+.line.me {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--accent) 35%, var(--bg));
+}
+
+.line.computer {
+  align-self: flex-start;
+  background: var(--bg-raised);
+}
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* 16px is also what keeps iOS from zooming in on focus. */
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 30vh;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  outline-color: var(--accent);
+  background: var(--bg-input);
+  font-size: 16px;
+  line-height: 1.4;
+  resize: none;
+}

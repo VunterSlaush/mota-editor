@@ -8,7 +8,7 @@
     "prepare": "git config core.hooksPath .githooks",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p mobile",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
@@ -19,6 +19,7 @@
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",
     "@tauri-apps/api": "^2.4.0",
+    "@tauri-apps/plugin-barcode-scanner": "2.4.6",
     "@tauri-apps/plugin-dialog": "^2.2.0",
     "@tauri-apps/plugin-notification": "^2.3.3",
     "@xterm/addon-fit": "^0.10.0",

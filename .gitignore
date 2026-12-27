@@ -8,5 +8,7 @@ yarn.lock
 
 src-tauri/target/
 src-tauri/gen/schemas/
+mobile/src-tauri/target/
+mobile/src-tauri/gen/schemas/
 *.log
 .DS_Store

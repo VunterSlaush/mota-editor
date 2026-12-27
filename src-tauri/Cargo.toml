@@ -1,5 +1,5 @@
 [workspace]
-members = ["agent-core"]
+members = ["agent-core", "remote-link"]
 
 [package]
 name = "mota-editor"

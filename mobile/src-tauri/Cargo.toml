@@ -1,0 +1,32 @@
+[package]
+name = "mota-remote"
+version = "0.1.0"
+edition = "2021"
+description = "Mota Remote: follow and answer Mota from a phone."
+
+[lib]
+name = "mota_remote_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Tauri is held to the desktop app's minor version: both apps share one
+# `@tauri-apps/api` and one CLI, and those must match the Rust side.
+[build-dependencies]
+tauri-build = { version = "~2.6.3", features = [] }
+
+[dependencies]
+remote-link = { path = "../../src-tauri/remote-link" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "~2.11.5", features = [] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "~2.4.6"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
