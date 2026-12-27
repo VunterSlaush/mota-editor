@@ -1,0 +1,141 @@
+import { commandConfigKey, leadingCommand } from "../entities/commandConfig";
+import { sequenceSteps } from "../entities/commandSequence";
+import { pendingApproval, pendingLink, pendingQuestion } from "../entities/message";
+import type { PhoneCommand } from "../entities/remote";
+import type { AppSettings, TabState } from "../state/appState";
+import type { Store } from "../state/store";
+import type { CancelTurn } from "./cancelTurn";
+import { optionsForPhone } from "./remoteView";
+import type { RespondLink } from "./respondLink";
+import type { RespondPermission, RespondQuestion } from "./respondPermission";
+import type { SendPrompt } from "./sendPrompt";
+
+/** What a phone can set in motion: the use cases the screen drives. */
+export interface PhoneActions {
+  readonly sendPrompt: Pick<SendPrompt, "execute">;
+  readonly cancelTurn: Pick<CancelTurn, "execute">;
+  readonly respondPermission: Pick<RespondPermission, "execute">;
+  readonly respondQuestion: Pick<RespondQuestion, "execute">;
+  readonly respondLink: Pick<RespondLink, "execute">;
+}
+
+const TAB_CLOSED = "That tab is closed on your computer.";
+const NO_LONGER_WAITING = "This was already answered, or the agent moved on.";
+const ONLY_ON_THE_COMPUTER = "This can only be chosen on your computer.";
+const CHANGES_PERMISSION =
+  "This command changes what the tab may do without asking. Run it on your computer.";
+const FAILED = "The agent did not get it. Look at the tab on your computer.";
+
+/**
+ * Use case — carry out what a phone asked for, or say why not.
+ *
+ * The use cases behind it ignore what makes no sense, because a screen
+ * cannot offer it. A phone can: what it shows is a moment old. So the state
+ * is asked first, and the phone gets an answer either way.
+ */
+export class RunPhoneCommand {
+  constructor(
+    private readonly store: Store,
+    private readonly actions: PhoneActions,
+  ) {}
+
+  /** Resolves to the reason it was refused, or undefined for none. */
+  async execute(command: PhoneCommand): Promise<string | undefined> {
+    const { tabs, settings } = this.store.getState();
+    const tab = tabs.find((open) => open.project.id === command.tabId);
+    if (!tab) return TAB_CLOSED;
+    const refusal = refusalOf(command, tab, settings);
+    if (refusal) return refusal;
+    if (command.type === "send") {
+      // Not waited for: starting an agent takes seconds, and how it goes is
+      // said in the chat, which the phone is looking at.
+      void this.actions.sendPrompt
+        .execute(command.tabId, command.text)
+        .catch(() => undefined);
+      return undefined;
+    }
+    return this.carryOut(command).then(
+      () => undefined,
+      () => FAILED,
+    );
+  }
+
+  private carryOut(command: Exclude<PhoneCommand, { type: "send" }>): Promise<void> {
+    const { tabId } = command;
+    switch (command.type) {
+      case "stop":
+        return this.actions.cancelTurn.execute(tabId);
+      case "approve":
+        return this.actions.respondPermission.execute(
+          tabId,
+          command.requestId,
+          command.optionId,
+        );
+      case "reply":
+        return this.actions.respondQuestion.execute(
+          tabId,
+          command.requestId,
+          command.answers,
+        );
+      case "link":
+        return this.actions.respondLink.execute(tabId, command.requestId, command.action);
+    }
+  }
+}
+
+function refusalOf(
+  command: PhoneCommand,
+  tab: TabState,
+  settings: AppSettings,
+): string | undefined {
+  switch (command.type) {
+    case "send":
+      return changesPermission(command.text, tab, settings)
+        ? CHANGES_PERMISSION
+        : undefined;
+    case "stop":
+      return undefined;
+    case "approve":
+      return approvalRefusal(tab, command.requestId, command.optionId);
+    case "reply":
+      return pendingQuestion(tab.messages, command.requestId)
+        ? undefined
+        : NO_LONGER_WAITING;
+    case "link":
+      return pendingLink(tab.messages, command.requestId) ? undefined : NO_LONGER_WAITING;
+  }
+}
+
+function approvalRefusal(
+  tab: TabState,
+  requestId: string,
+  optionId: string,
+): string | undefined {
+  const approval = pendingApproval(tab.messages, requestId)?.approval;
+  if (!approval) return NO_LONGER_WAITING;
+  const offered = optionsForPhone(approval).some(
+    (option) => option.optionId === optionId,
+  );
+  return offered ? undefined : ONLY_ON_THE_COMPUTER;
+}
+
+/**
+ * True when a slash command, or a step of the sequence it names, is set up
+ * to move the tab to another permission level. Sending it would be a way
+ * round the rule that a phone cannot.
+ */
+function changesPermission(text: string, tab: TabState, settings: AppSettings): boolean {
+  const { provider, permission } = tab.project;
+  return promptsBehind(text, settings).some((prompt) => {
+    const command = leadingCommand(prompt);
+    const wanted =
+      command && settings.commandConfigs[commandConfigKey(provider, command)]?.permission;
+    return Boolean(wanted) && wanted !== permission;
+  });
+}
+
+function promptsBehind(text: string, settings: AppSettings): readonly string[] {
+  const command = leadingCommand(text);
+  const steps = command ? sequenceSteps(settings.commandSequences, command, "") : [];
+  return steps.length > 0 ? steps : [text];
+}

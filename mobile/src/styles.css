@@ -10,6 +10,13 @@
   --error: #ff6b6b;
   --warning: #f0b429;
   --success: #7ee2a8;
+  --tab-color-red: oklch(65% 0.19 25);
+  --tab-color-amber: oklch(75% 0.15 75);
+  --tab-color-green: oklch(72% 0.17 145);
+  --tab-color-teal: oklch(72% 0.11 195);
+  --tab-color-blue: oklch(65% 0.17 255);
+  --tab-color-violet: oklch(65% 0.19 300);
+  --tab-color-grey: oklch(65% 0.02 260);
   --visible-height: 100dvh;
   font-family: system-ui, -apple-system, sans-serif;
   font-size: 16px;
@@ -113,12 +120,76 @@ button:disabled {
   border-radius: 24px;
 }
 
-.chat header {
+.spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+button.danger {
+  border-color: color-mix(in srgb, var(--error) 55%, var(--border));
+  color: var(--error);
+}
+
+button.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+/* ---- The colour a tab was given on the computer ---- */
+[data-color="red"] {
+  --mark: var(--tab-color-red);
+}
+[data-color="amber"] {
+  --mark: var(--tab-color-amber);
+}
+[data-color="green"] {
+  --mark: var(--tab-color-green);
+}
+[data-color="teal"] {
+  --mark: var(--tab-color-teal);
+}
+[data-color="blue"] {
+  --mark: var(--tab-color-blue);
+}
+[data-color="violet"] {
+  --mark: var(--tab-color-violet);
+}
+[data-color="grey"] {
+  --mark: var(--tab-color-grey);
+}
+
+/* ---- Header ---- */
+header {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  min-height: 56px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--mark, var(--border));
+}
+
+.back {
+  flex: none;
+  width: 44px;
+  margin-left: -14px;
+  padding: 0 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 34px;
+  line-height: 1;
 }
 
 .who {
@@ -127,73 +198,569 @@ button:disabled {
   display: grid;
 }
 
-.who small,
-.gauge,
-.line small {
+.who strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--text-dim);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .dot {
   flex: none;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--warning);
 }
 
-.dot.online {
+.link-line--online .dot {
   background: var(--success);
 }
 
-.dot.offline,
-.dot.refused {
+.link-line--offline .dot,
+.link-line--refused .dot {
   background: var(--error);
 }
 
-.gauge {
-  margin: 0;
-  padding: 6px 16px;
-  font-variant-numeric: tabular-nums;
+/* ---- Tabs ---- */
+.tabs {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 24px;
 }
 
+.tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-left: 4px solid var(--mark, var(--border));
+  text-align: left;
+}
+
+.tab__text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.tab__text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab__text > :empty {
+  display: none;
+}
+
+.tab__text small,
+.tab__open {
+  color: var(--text-dim);
+}
+
+.tab__text small {
+  font-size: 13px;
+}
+
+.tab__open {
+  font-size: 22px;
+}
+
+.tab__activity {
+  color: var(--text-dim);
+  font-size: 15px;
+}
+
+.tab__activity--needsInput {
+  color: var(--warning);
+}
+
+.tab__activity--error {
+  color: var(--error);
+}
+
+.status {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.status--needsInput {
+  background: var(--warning);
+}
+.status--error {
+  background: var(--error);
+}
+.status--busy {
+  background: var(--accent);
+  animation: breathe 1.6s ease-in-out infinite;
+}
+.status--done {
+  background: var(--success);
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ---- Chat ---- */
 .lines {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 12px 16px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.lines > * {
+  flex: none;
 }
 
 .line {
-  margin: 0;
-  max-width: 85%;
+  max-width: 88%;
   padding: 10px 14px;
   border-radius: 16px;
   line-height: 1.4;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  -webkit-user-select: text;
-  user-select: text;
 }
 
 .line small {
   display: block;
+  color: var(--text-dim);
+  font-size: 13px;
 }
 
-.line.me {
+.line--user {
   align-self: flex-end;
   background: color-mix(in srgb, var(--accent) 35%, var(--bg));
 }
 
-.line.computer {
+.line--error {
   align-self: flex-start;
+  border: 1px solid color-mix(in srgb, var(--error) 55%, var(--border));
+  color: var(--error);
+}
+
+.refusal {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 12px;
+  color: var(--error);
+  font-size: 15px;
+  text-align: left;
+}
+
+.line--error > .refusal {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.said {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note,
+.working {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.lines > .note {
+  text-align: center;
+}
+
+.working {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+/* ---- What the agent did ---- */
+.steps {
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.steps summary,
+.plan summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  list-style: none;
+}
+
+.steps summary::-webkit-details-marker,
+.plan summary::-webkit-details-marker {
+  display: none;
+}
+
+.steps summary::before,
+.plan summary::before {
+  content: "›";
+  font-size: 18px;
+}
+
+.steps[open] summary::before,
+.plan[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.steps summary span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0.7;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step {
+  margin: 0 0 0 5px;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.step--failed {
+  border-left-color: var(--error);
+}
+
+/* ---- Something to answer ---- */
+.card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
   background: var(--bg-raised);
 }
 
+.card > * {
+  min-width: 0;
+}
+
+.card p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.card--waiting {
+  border-color: color-mix(in srgb, var(--warning) 60%, var(--border));
+}
+
+.card__title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.card__warning {
+  color: var(--warning);
+}
+
+.card code {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.options,
+.choices {
+  display: grid;
+  gap: 8px;
+}
+
+.choices {
+  grid-template-columns: 1fr 1fr;
+}
+
+.options button {
+  padding: 10px 14px;
+  background: var(--bg-input);
+  text-align: left;
+}
+
+.options small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-dim);
+  line-height: 1.35;
+}
+
+.guarded {
+  display: grid;
+  gap: 6px;
+}
+
+.guarded > * {
+  min-width: 0;
+}
+
+.guarded pre {
+  max-height: 45vh;
+  margin: 0;
+  padding: 10px 0;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.guarded pre:not(.diff) {
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff span {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 0 12px;
+}
+
+.diff .diff__add {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+}
+
+.diff .diff__remove {
+  background: color-mix(in srgb, var(--error) 18%, transparent);
+}
+
+.bare {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+/* The desktop's own question card, at a size for thumbs. */
+.question {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 60%, var(--border));
+  border-radius: 14px;
+  background: var(--bg-raised);
+}
+
+.question--answered {
+  border-color: var(--border);
+}
+
+.question__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.question__title svg {
+  flex: none;
+  color: var(--warning);
+}
+
+.question__step {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.question__block,
+.question__options {
+  display: grid;
+  gap: 8px;
+}
+
+.question__header,
+.question__status {
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.question__done,
+.question__option {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  background: var(--bg-input);
+  text-align: left;
+}
+
+.question__done-question,
+.question__option-description {
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.question__option--picked {
+  border-color: var(--warning);
+}
+
+.question__custom {
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-input);
+  color: inherit;
+  font: inherit;
+}
+
+.question__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.question__send {
+  flex: 1;
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* The desktop's own markdown, likewise. */
+.md {
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin: 18px 0 8px;
+  font-size: 17px;
+}
+
+.md p,
+.md ul,
+.md ol {
+  margin: 8px 0;
+}
+
+.md ul,
+.md ol {
+  padding-left: 22px;
+}
+
+.md a {
+  color: var(--accent);
+}
+
+.md code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-input);
+  font-size: 14px;
+}
+
+.md__block {
+  position: relative;
+}
+
+.md pre {
+  margin: 8px 0;
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  line-height: 1.45;
+}
+
+.md pre code {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+}
+
+.md__copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+  border-color: transparent;
+  /* Over the code, which scrolls away beneath it. */
+  background: linear-gradient(to right, transparent, var(--bg-raised) 35%);
+  color: var(--text-dim);
+}
+
+/* Wider than the screen scrolls by itself, and not the chat with it. */
+.md table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.md th,
+.md td {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.md blockquote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--border);
+  color: var(--text-dim);
+}
+
+/* ---- Composer ---- */
 .composer {
+  flex: none;
   display: flex;
   align-items: flex-end;
   gap: 8px;

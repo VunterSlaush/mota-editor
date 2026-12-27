@@ -1,11 +1,16 @@
-import { FolderSimple, GitFork, TreeStructure } from "@phosphor-icons/react";
+import {
+  DeviceMobile,
+  FolderSimple,
+  GitFork,
+  TreeStructure,
+} from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { tabLabel } from "../../core/entities/project";
 import { describeScope } from "../../core/entities/subtask";
 import type { TabColorId } from "../../core/entities/tabColor";
 import { MAX_TAB_SHORTCUT } from "../../core/entities/tabShortcut";
 import { TAB_STATUS_LABELS, tabStatus } from "../../core/entities/tabStatus";
-import type { TabState } from "../../core/state/appState";
+import type { RemoteState, TabState } from "../../core/state/appState";
 import { CTRL_IS_SECONDARY_CLICK, useDragReorder } from "../useDragReorder";
 import { TabMenu } from "./TabMenu";
 import { tabDensity } from "./tabDensity";
@@ -19,6 +24,8 @@ interface Props {
   onOpenProject: () => void;
   onRename: (tabId: string, label: string) => void;
   onRecolor: (tabId: string, color: TabColorId | undefined) => void;
+  remote: RemoteState;
+  onOpenRemote: () => void;
 }
 
 /** UI — one tab per project, plus the "open project" affordance. */
@@ -31,6 +38,8 @@ export function TabBar({
   onOpenProject,
   onRename,
   onRecolor,
+  remote,
+  onOpenRemote,
 }: Props) {
   const drag = useDragReorder(onReorder, ".tab");
   const strip = useRef<HTMLElement>(null);
@@ -135,6 +144,7 @@ export function TabBar({
       >
         +
       </button>
+      <RemoteSign remote={remote} onOpen={onOpenRemote} />
       {menuTab && menu && (
         <TabMenu
           key={menu.tabId}
@@ -148,6 +158,29 @@ export function TabBar({
         />
       )}
     </header>
+  );
+}
+
+/**
+ * Says that phones can reach this computer, for as long as they can: the
+ * one setting that lets someone in from outside must not be forgotten.
+ */
+function RemoteSign({ remote, onOpen }: { remote: RemoteState; onOpen: () => void }) {
+  if (remote.status !== "on") return null;
+  const here = remote.phones.filter((phone) => phone.connected);
+  const who = here.map((phone) => phone.name || "a phone").join(", ");
+  const title =
+    here.length > 0 ? `Remote control: ${who} connected` : "Remote control is on";
+  return (
+    <button
+      type="button"
+      className={`remote-sign ${here.length > 0 ? "remote-sign--connected" : ""}`}
+      title={title}
+      aria-label={title}
+      onClick={onOpen}
+    >
+      <DeviceMobile size={16} weight={here.length > 0 ? "fill" : "regular"} />
+    </button>
   );
 }
 

@@ -1,8 +1,10 @@
-//! Mota Remote, step 1 of ADR-0029: pair with a computer, stay connected,
-//! and type to it. The composition root of the phone app.
+//! Mota Remote (ADR-0029): pairs with a computer, stays connected, and
+//! carries messages both ways without reading them. The composition root
+//! of the phone app.
 
 mod memory;
 mod session;
+mod web_link;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -11,6 +13,7 @@ use remote_link::{connect, over_the_internet, Endpoint, Introduction, Link, Pair
 use serde_json::Value;
 use session::{LinkState, Screen, Session};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{mpsc, Notify, OnceCell};
 use tokio::task::AbortHandle;
 
@@ -150,9 +153,25 @@ fn forget(phone: State<'_, Phone>) -> Result<(), String> {
         .map_err(|why| why.to_string())
 }
 
+/// The same name and rule as the desktop app's, so both screens share the
+/// code that calls it. Off the main thread, because it waits for an answer.
+#[tauri::command(async)]
+fn open_external(app: AppHandle, url: String) -> Result<(), String> {
+    if !web_link::may_be_opened(&url) {
+        return Err("Only http(s) and mailto links can be opened.".to_owned());
+    }
+    app.opener()
+        .open_url(url, None::<String>)
+        .map_err(|why| why.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default();
+    // Without its own click handler: the screen decides which links open.
+    let opener = tauri_plugin_opener::Builder::new()
+        .open_js_links_on_click(false)
+        .build();
+    let app = tauri::Builder::default().plugin(opener);
     #[cfg(mobile)]
     let app = app.plugin(tauri_plugin_barcode_scanner::init());
     app.setup(|app| {
@@ -164,7 +183,14 @@ pub fn run() {
         });
         Ok(())
     })
-    .invoke_handler(tauri::generate_handler![pair, resume, say, wake, forget])
+    .invoke_handler(tauri::generate_handler![
+        pair,
+        resume,
+        say,
+        wake,
+        forget,
+        open_external
+    ])
     .run(tauri::generate_context!())
     .expect("the app could not start");
 }

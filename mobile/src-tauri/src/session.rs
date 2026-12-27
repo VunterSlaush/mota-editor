@@ -184,7 +184,7 @@ async fn until(moment: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use remote_link::{within_this_machine, ComputerEnd, SecretKey};
+    use remote_link::{within_this_machine, Arrival, Arrivals, ComputerEnd, SecretKey};
     use serde_json::json;
     use tokio::time::timeout;
 
@@ -232,16 +232,29 @@ mod tests {
         }
     }
 
-    async fn a_computer(key: &SecretKey, phone: &Endpoint) -> (ComputerEnd, KnownComputer) {
+    /// A computer that knows this phone, and whoever comes to its door.
+    struct Desk {
+        computer: ComputerEnd,
+        door: Arrivals,
+    }
+
+    impl Desk {
+        async fn next_phone(&mut self) -> Option<Link> {
+            match self.door.next().await? {
+                Arrival::Phone(link) => Some(link),
+                Arrival::WantsToPair(_) => panic!("this phone is paired already"),
+            }
+        }
+    }
+
+    async fn a_desk(key: &SecretKey, phone: &Endpoint) -> (Desk, KnownComputer) {
         let endpoint = within_this_machine(key.clone()).await.unwrap();
         let known = KnownComputer {
             name: "Desk".into(),
             address: endpoint.addr(),
         };
-        (
-            ComputerEnd::listen(endpoint, "Desk".into(), [phone.id()]),
-            known,
-        )
+        let (computer, door) = ComputerEnd::listen(endpoint, "Desk".into(), [phone.id()]);
+        (Desk { computer, door }, known)
     }
 
     fn a_session(endpoint: Endpoint, computer: KnownComputer) -> PhoneInHand {
@@ -271,9 +284,9 @@ mod tests {
     #[tokio::test]
     async fn messages_go_both_ways_once_connected() {
         let phone = a_phone().await;
-        let (mut computer, known) = a_computer(&SecretKey::generate(), &phone).await;
+        let (mut desk, known) = a_desk(&SecretKey::generate(), &phone).await;
         let mut hand = a_session(phone, known);
-        let mut link = computer.next_phone().await.unwrap();
+        let mut link = desk.next_phone().await.unwrap();
         hand.sees_online().await;
 
         hand.say.send(json!("up")).await.unwrap();
@@ -286,23 +299,23 @@ mod tests {
     #[tokio::test]
     async fn it_comes_back_by_itself_when_the_link_breaks() {
         let phone = a_phone().await;
-        let (mut computer, known) = a_computer(&SecretKey::generate(), &phone).await;
+        let (mut desk, known) = a_desk(&SecretKey::generate(), &phone).await;
         let mut hand = a_session(phone, known);
-        let first = computer.next_phone().await.unwrap();
+        let first = desk.next_phone().await.unwrap();
         hand.sees_online().await;
 
         first.monitor.close();
         hand.sees(|shown| matches!(shown, Shown::Link(LinkState::Connecting { .. })))
             .await;
-        computer.next_phone().await.unwrap();
+        desk.next_phone().await.unwrap();
         hand.sees_online().await;
     }
 
     #[tokio::test]
     async fn a_phone_that_was_removed_is_told_and_stops_trying() {
         let phone = a_phone().await;
-        let (computer, known) = a_computer(&SecretKey::generate(), &phone).await;
-        computer.forget_phone(phone.id());
+        let (desk, known) = a_desk(&SecretKey::generate(), &phone).await;
+        desk.computer.forget_phone(phone.id());
         let mut hand = a_session(phone, known);
         hand.sees(|shown| matches!(shown, Shown::Link(LinkState::Refused { .. })))
             .await;
@@ -312,29 +325,29 @@ mod tests {
     #[tokio::test]
     async fn back_on_screen_a_silent_link_is_replaced() {
         let phone = a_phone().await;
-        let (mut computer, known) = a_computer(&SecretKey::generate(), &phone).await;
+        let (mut desk, known) = a_desk(&SecretKey::generate(), &phone).await;
         let mut hand = a_session(phone, known);
-        let _silent = computer.next_phone().await.unwrap();
+        let _silent = desk.next_phone().await.unwrap();
         hand.sees_online().await;
 
         hand.on_screen_again.notify_one();
-        let again = timeout(PROOF_OF_LIFE * 3, computer.next_phone()).await;
+        let again = timeout(PROOF_OF_LIFE * 3, desk.next_phone()).await;
         assert!(again.expect("it kept the silent link").is_some());
     }
 
     #[tokio::test]
     async fn back_on_screen_a_live_link_is_kept() {
         let phone = a_phone().await;
-        let (mut computer, known) = a_computer(&SecretKey::generate(), &phone).await;
+        let (mut desk, known) = a_desk(&SecretKey::generate(), &phone).await;
         let mut hand = a_session(phone, known);
-        let mut link = computer.next_phone().await.unwrap();
+        let mut link = desk.next_phone().await.unwrap();
         hand.sees_online().await;
 
         hand.on_screen_again.notify_one();
         link.outbox.send(&json!("alive")).await.unwrap();
         hand.sees(|shown| *shown == Shown::Message(json!("alive")))
             .await;
-        let replaced = timeout(PROOF_OF_LIFE * 2, computer.next_phone()).await;
+        let replaced = timeout(PROOF_OF_LIFE * 2, desk.next_phone()).await;
         assert!(replaced.is_err(), "it dropped a link that worked");
     }
 }

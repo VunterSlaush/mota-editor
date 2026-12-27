@@ -119,6 +119,8 @@ fn reachable_nearby(address: EndpointAddr) -> EndpointAddr {
 pub enum Refusal {
     NotPaired,
     CodeExpired,
+    /// The user said no, or did not answer in time.
+    Declined,
 }
 
 impl fmt::Display for Refusal {
@@ -128,6 +130,9 @@ impl fmt::Display for Refusal {
                 "This computer does not know this phone. Scan a new code to pair again."
             }
             Self::CodeExpired => "That code has expired. Show a new one on the computer.",
+            Self::Declined => {
+                "The computer did not accept this phone. Scan a new code to try again."
+            }
         })
     }
 }
@@ -136,7 +141,7 @@ impl fmt::Display for Refusal {
 pub(crate) enum Verdict {
     /// Paired before; the key it proved is enough.
     Known,
-    /// Holds the secret of the code on screen now.
+    /// Holds the secret of the code on screen now. The user has the last word.
     MayPair,
     Refused(Refusal),
 }
@@ -175,20 +180,26 @@ impl PairingDesk {
         shown: Option<&PairingSecret>,
         now: Instant,
     ) -> Verdict {
+        if self.paired.contains(&phone) {
+            return Verdict::Known;
+        }
         let offer = self.open.as_ref();
         let matching = offer.filter(|offer| shown.is_some_and(|s| offer.secret.matches(s)));
         match matching {
             Some(offer) if now < offer.closes_at => Verdict::MayPair,
-            _ if self.paired.contains(&phone) => Verdict::Known,
             Some(_) => Verdict::Refused(Refusal::CodeExpired),
             None => Verdict::Refused(Refusal::NotPaired),
         }
     }
 
-    /// Lets the phone in from now on, and spends the code it used.
+    /// Takes the code down. Nobody can use it from here on.
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+
+    /// Lets the phone in from now on.
     pub(crate) fn pair(&mut self, phone: EndpointId) {
         self.paired.insert(phone);
-        self.open = None;
     }
 
     pub(crate) fn forget(&mut self, phone: EndpointId) {
@@ -293,14 +304,14 @@ mod tests {
     }
 
     #[test]
-    fn a_code_works_for_one_phone_only() {
+    fn a_code_taken_down_stops_working() {
         let (mut desk, secret, now) = (
             PairingDesk::default(),
             PairingSecret::generate(),
             Instant::now(),
         );
         desk.open(secret.clone(), now);
-        desk.pair(a_phone());
+        desk.close();
         let verdict = desk.judge(a_phone(), Some(&secret), now);
         assert_eq!(verdict, Verdict::Refused(Refusal::NotPaired));
     }

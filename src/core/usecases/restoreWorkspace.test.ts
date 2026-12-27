@@ -77,6 +77,7 @@ const CUSTOM_SETTINGS: AppSettings = {
   terminalShell: "/bin/zsh",
   terminalFontSize: 15,
   terminalSuggestions: false,
+  remoteControl: true,
 };
 
 /**

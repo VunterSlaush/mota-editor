@@ -1,0 +1,207 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { PermissionPolicy } from "../entities/agentSettings";
+import { approvalMessage, linkMessage, questionMessage } from "../entities/message";
+import { newProject } from "../entities/project";
+import type { PhoneCommand } from "../entities/remote";
+import { defaultSettings, projectDefaults } from "../state/appState";
+import { Store } from "../state/store";
+import { type PhoneActions, RunPhoneCommand } from "./phoneCommand";
+
+/** Writes down what was set in motion, and fails when told to. */
+class RecordingActions implements PhoneActions {
+  readonly calls: unknown[][] = [];
+  failing = false;
+
+  readonly sendPrompt = this.recorder("send");
+  readonly cancelTurn = this.recorder("stop");
+  readonly respondPermission = this.recorder("approve");
+  readonly respondQuestion = this.recorder("reply");
+  readonly respondLink = this.recorder("link");
+
+  private recorder(name: string) {
+    return {
+      execute: async (...args: unknown[]) => {
+        this.calls.push([name, ...args]);
+        if (this.failing) throw new Error("No active agent session for this tab.");
+      },
+    };
+  }
+}
+
+const ALLOW = { optionId: "allow", name: "Allow", kind: "allow_once" };
+const BYPASS = {
+  optionId: "exit-plan-bypass",
+  name: "Yes, and bypass",
+  kind: "allow_always",
+};
+
+describe("RunPhoneCommand", () => {
+  let store: Store;
+  let actions: RecordingActions;
+  let commands: RunPhoneCommand;
+
+  beforeEach(() => {
+    store = new Store();
+    const project = newProject("t1", "/work/shop", projectDefaults(defaultSettings));
+    store.dispatch({ type: "tab/opened", project });
+    actions = new RecordingActions();
+    commands = new RunPhoneCommand(store, actions);
+  });
+
+  const send = (text: string): PhoneCommand => ({
+    type: "send",
+    id: "c1",
+    tabId: "t1",
+    text,
+  });
+  const approve = (optionId: string): PhoneCommand => ({
+    type: "approve",
+    id: "c1",
+    tabId: "t1",
+    requestId: "r1",
+    optionId,
+  });
+  const ask = (options = [ALLOW]) =>
+    store.dispatch({
+      type: "chat/messageAppended",
+      tabId: "t1",
+      message: approvalMessage("Run npm test?", { requestId: "r1", options }),
+    });
+
+  it("sends a prompt to the tab it names", async () => {
+    expect(await commands.execute(send("fix the build"))).toBeUndefined();
+    expect(actions.calls).toEqual([["send", "t1", "fix the build"]]);
+  });
+
+  it("does not keep the phone waiting for the agent to start", async () => {
+    actions.sendPrompt.execute = () => new Promise(() => undefined);
+    expect(await commands.execute(send("hello"))).toBeUndefined();
+  });
+
+  it("stops a turn", async () => {
+    expect(
+      await commands.execute({ type: "stop", id: "c1", tabId: "t1" }),
+    ).toBeUndefined();
+    expect(actions.calls).toEqual([["stop", "t1"]]);
+  });
+
+  it("says so when the tab has been closed", async () => {
+    const refusal = await commands.execute({ ...send("hello"), tabId: "gone" });
+    expect(refusal).toContain("closed");
+    expect(actions.calls).toEqual([]);
+  });
+
+  it("answers an approval that is still waiting", async () => {
+    ask();
+    expect(await commands.execute(approve("allow"))).toBeUndefined();
+    expect(actions.calls).toEqual([["approve", "t1", "r1", "allow"]]);
+  });
+
+  it("says so when the computer answered first", async () => {
+    ask();
+    store.dispatch({
+      type: "chat/approvalResolved",
+      tabId: "t1",
+      requestId: "r1",
+      optionId: "allow",
+    });
+    expect(await commands.execute(approve("allow"))).toContain("already answered");
+    expect(actions.calls).toEqual([]);
+  });
+
+  it.each(["exit-plan-bypass", "never-offered"])(
+    "does not choose %s for a phone that asks anyway",
+    async (optionId) => {
+      ask([ALLOW, BYPASS]);
+      expect(await commands.execute(approve(optionId))).toContain("on your computer");
+      expect(actions.calls).toEqual([]);
+    },
+  );
+
+  it("answers a question, and only once", async () => {
+    const reply: PhoneCommand = {
+      type: "reply",
+      id: "c1",
+      tabId: "t1",
+      requestId: "q1",
+      answers: { colour: "blue" },
+    };
+    expect(await commands.execute(reply)).toContain("already answered");
+    store.dispatch({
+      type: "chat/messageAppended",
+      tabId: "t1",
+      message: questionMessage("Which colour?", "q1", []),
+    });
+    expect(await commands.execute(reply)).toBeUndefined();
+    expect(actions.calls).toEqual([["reply", "t1", "q1", { colour: "blue" }]]);
+  });
+
+  it("answers a link that is still waiting", async () => {
+    const open: PhoneCommand = {
+      type: "link",
+      id: "c1",
+      tabId: "t1",
+      requestId: "l1",
+      action: "accept",
+    };
+    expect(await commands.execute(open)).toContain("already answered");
+    store.dispatch({
+      type: "chat/messageAppended",
+      tabId: "t1",
+      message: linkMessage("Sign in", {
+        requestId: "l1",
+        elicitationId: "e1",
+        url: "https://example.com",
+      }),
+    });
+    expect(await commands.execute(open)).toBeUndefined();
+    expect(actions.calls).toEqual([["link", "t1", "l1", "accept"]]);
+  });
+
+  it("does not pass on what the agent said when it fails", async () => {
+    actions.failing = true;
+    const refusal = await commands.execute({ type: "stop", id: "c1", tabId: "t1" });
+    expect(refusal).toContain("did not get it");
+    expect(refusal).not.toContain("session");
+  });
+
+  describe("a slash command that comes with its own permission level", () => {
+    const withConfig = (permission: PermissionPolicy) =>
+      store.dispatch({
+        type: "settings/changed",
+        patch: {
+          commandConfigs: { "claude:/ship": { permission } },
+          commandSequences: [
+            {
+              id: "s1",
+              name: "release",
+              description: "",
+              steps: ["write tests", "/ship"],
+            },
+          ],
+        },
+      });
+
+    it("is refused, by name or as a step of a sequence", async () => {
+      withConfig("bypass");
+      expect(await commands.execute(send("/ship now"))).toContain("without asking");
+      expect(await commands.execute(send("/release"))).toContain("without asking");
+      expect(actions.calls).toEqual([]);
+    });
+
+    it("is sent when the tab is on that level already", async () => {
+      withConfig("bypass");
+      store.dispatch({
+        type: "tab/permissionChanged",
+        tabId: "t1",
+        permission: "bypass",
+      });
+      expect(await commands.execute(send("/ship"))).toBeUndefined();
+    });
+
+    it("does not stop a prompt that only mentions it", async () => {
+      withConfig("bypass");
+      expect(await commands.execute(send("what does /ship do?"))).toBeUndefined();
+    });
+  });
+});

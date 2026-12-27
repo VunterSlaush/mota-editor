@@ -108,6 +108,7 @@ function restoredSettings(persisted: PersistedSettings | undefined): AppSettings
     terminalFontSize: persisted?.terminalFontSize ?? defaultSettings.terminalFontSize,
     terminalSuggestions:
       persisted?.terminalSuggestions ?? defaultSettings.terminalSuggestions,
+    remoteControl: persisted?.remoteControl ?? defaultSettings.remoteControl,
   };
 }
 

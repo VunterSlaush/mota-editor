@@ -66,13 +66,13 @@ export const LinkCard = memo(function LinkCard({ message, onRespond }: Props) {
           </button>
         </div>
       ) : (
-        <div className="approval__status">{OUTCOMES[link.outcome]}</div>
+        <div className="approval__status">{LINK_OUTCOMES[link.outcome]}</div>
       )}
     </div>
   );
 });
 
-const OUTCOMES: Readonly<Record<LinkOutcome, string>> = {
+export const LINK_OUTCOMES: Readonly<Record<LinkOutcome, string>> = {
   opened: "Opened in your browser. The agent is waiting for you to finish there.",
   declined: "You declined.",
   completed: "Done.",

@@ -3,17 +3,22 @@
 use std::fmt;
 use std::time::Duration;
 
+use iroh::endpoint::Connection;
 use iroh::{Endpoint, EndpointAddr};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
-use crate::computer::Answer;
+use crate::computer::{Answer, ANSWER_PATIENCE};
 use crate::frame::{read_frame, write_frame, FrameError, LONGEST_INTRODUCTION};
-use crate::link::Link;
+use crate::link::{Link, Peer};
 use crate::network::ALPN;
 use crate::pairing::{PairingSecret, Refusal};
 
 const CONNECT_PATIENCE: Duration = Duration::from_secs(20);
+
+/// When pairing, someone has to walk up to the computer and accept. A little
+/// longer than the computer waits, so that its answer is the one that counts.
+const PAIRING_PATIENCE: Duration = ANSWER_PATIENCE.saturating_add(CONNECT_PATIENCE);
 
 /// The first thing a phone says. The secret is only there when pairing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,23 +55,23 @@ pub async fn connect(
     computer: EndpointAddr,
     introduction: &Introduction,
 ) -> Result<Link, ConnectError> {
-    timeout(
-        CONNECT_PATIENCE,
-        introduce(endpoint, computer, introduction),
-    )
-    .await
-    .unwrap_or(Err(ConnectError::Unreachable))
+    let connection = timeout(CONNECT_PATIENCE, endpoint.connect(computer, ALPN))
+        .await
+        .map_err(|_| ConnectError::Unreachable)?
+        .map_err(|_| ConnectError::Unreachable)?;
+    let patience = match introduction.secret {
+        Some(_) => PAIRING_PATIENCE,
+        None => CONNECT_PATIENCE,
+    };
+    timeout(patience, introduce(connection, introduction))
+        .await
+        .unwrap_or(Err(ConnectError::Unreachable))
 }
 
 async fn introduce(
-    endpoint: &Endpoint,
-    computer: EndpointAddr,
+    connection: Connection,
     introduction: &Introduction,
 ) -> Result<Link, ConnectError> {
-    let connection = endpoint
-        .connect(computer, ALPN)
-        .await
-        .map_err(|_| ConnectError::Unreachable)?;
     let (mut send, mut receive) = connection
         .open_bi()
         .await
@@ -78,7 +83,13 @@ async fn introduce(
         .await
         .map_err(ConnectError::Broken)?
     {
-        Answer::Welcome { name } => Ok(Link::new(connection, name, (send, receive))),
+        Answer::Welcome { name } => {
+            let computer = Peer {
+                id: connection.remote_id(),
+                name,
+            };
+            Ok(Link::new(connection, computer, (send, receive)))
+        }
         Answer::Refused(refusal) => Err(ConnectError::Refused(refusal)),
     }
 }

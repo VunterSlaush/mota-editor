@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkLink } from "./linkCheck";
+import { checkLink, needsThisComputer } from "./linkCheck";
 
 describe("checkLink", () => {
   it("has nothing to say about an ordinary secure address", () => {
@@ -34,5 +34,28 @@ describe("checkLink", () => {
     for (const address of ["", "file:///etc/passwd", "javascript:alert(1)", "nonsense"]) {
       expect(checkLink(address)).toBeNull();
     }
+  });
+});
+
+describe("needsThisComputer", () => {
+  it("is true for a page this computer serves", () => {
+    expect(needsThisComputer("http://localhost:5173/")).toBe(true);
+    expect(needsThisComputer("http://127.0.0.1:3000/docs")).toBe(true);
+  });
+
+  it("is true for a sign-in that ends on this computer", () => {
+    const back = encodeURIComponent("http://localhost:3118/callback");
+    expect(needsThisComputer(`https://auth.example.com/?redirect_uri=${back}`)).toBe(
+      true,
+    );
+  });
+
+  it("is false for a page that works from anywhere", () => {
+    const back = encodeURIComponent("https://app.example.com/callback");
+    expect(needsThisComputer("https://example.com/localhost")).toBe(false);
+    expect(needsThisComputer(`https://auth.example.com/?redirect_uri=${back}`)).toBe(
+      false,
+    );
+    expect(needsThisComputer("nonsense")).toBe(false);
   });
 });

@@ -12,7 +12,7 @@ mod network;
 mod pairing;
 mod phone;
 
-pub use computer::ComputerEnd;
+pub use computer::{Arrival, Arrivals, ComputerEnd, PairingRequest};
 pub use frame::FrameError;
 pub use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 pub use link::{Inbox, Link, LinkMonitor, Outbox, Peer, Route, RouteKind};

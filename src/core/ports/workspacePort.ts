@@ -87,6 +87,7 @@ export interface PersistedSettings {
   readonly terminalShell?: string;
   readonly terminalFontSize?: number;
   readonly terminalSuggestions?: boolean;
+  readonly remoteControl?: boolean;
 }
 
 export interface PersistedWorkspace {

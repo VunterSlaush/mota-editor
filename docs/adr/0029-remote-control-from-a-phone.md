@@ -1,6 +1,7 @@
 # ADR-0029 — Remote control from a phone
 
-- Status: accepted (step 1 passed on iPhone, so the phone app stays on Tauri)
+- Status: accepted (steps 1 to 3 built; step 1 passed on iPhone, so the phone
+  app stays on Tauri)
 - Date: 2026-12-26
 - Relates to: ADR-0001 (Tauri, and lightweight as the product), ADR-0003
   (Clean Architecture layout), ADR-0004 (modes and permissions), ADR-0015
@@ -29,7 +30,9 @@ know a phone exists.
 **The phone app is a second Tauri app, in `mobile/`.** One codebase for both
 platforms, in the language and framework this repo already uses. It reuses
 the core's types and the chat components. The QR scanner is Tauri's own
-plugin.
+plugin, and so is `opener`, which hands a link to the phone's browser:
+without it a webview can only navigate itself away. Only our own command
+calls it, and only for web and mail addresses.
 
 **The two are connected by iroh.** Each end has a key, and is found by that
 key wherever it is: directly when the network allows it, through a relay
@@ -49,6 +52,34 @@ send, stop, answer approvals, questions, plans and links. It gets no
 terminal, no settings, no MCP headers, and cannot change a tab's permission
 level. Remote control is off until it is turned on, says so on screen while
 it is on, and a phone can be removed at any time.
+
+## How it is put together
+
+| Part | Where | What it decides |
+|---|---|---|
+| What the two ends say | `src/core/entities/remote.ts` | The wire format. The phone app imports it. |
+| What a phone sees | `usecases/remoteView.ts` | Tabs in the computer's order, chats without tool output |
+| What a phone may do | `usecases/phoneCommand.ts` | Each command is checked against live state, and refused with a reason |
+| One connected phone | `usecases/phoneSession.ts` | What it has been told, and what comes next |
+| Who is connected | `usecases/remoteControl.ts` | On and off, pairing, a command carried out once |
+| The network | `src-tauri/src/remote_session.rs` | Passes messages on unread, keeps the key and the list of phones |
+
+Five choices in there are worth knowing:
+
+- **Updates follow the link, not a clock.** The next one is sent when the
+  one before was taken, and holds everything that changed since. A slow link
+  gets fewer, larger updates, and a window the system has slowed down is not
+  waiting on a timer.
+- **An approval carries the work it guards**: the command's text or the
+  file's changes, as on the computer. A title is not enough to say yes to.
+- **"Cannot change the permission level" is enforced in three places**: the
+  options that end all questions are not sent to a phone, are refused if it
+  asks for one anyway, and a slash command set up to change the level is
+  refused, also as a step of a sequence.
+- **A phone that wakes up asks for its chat again.** The answer shows whether
+  the link survived, which silence cannot.
+- **A development build keeps its own key**, because it may run beside the
+  installed app and two ends with one key take each other's phones.
 
 ## When the link fails
 
@@ -84,11 +115,13 @@ Each ends with something that can be tried.
    210 to 330 ms through a relay, went from one to the other by itself, and
    came back after a break without a new code. Typing was judged good.
    Android is still to be tried.
-2. **The computer's side.** `RemoteView`, the command list, pairing, and a
-   panel with the QR code and the paired phones. Tested with a fake link.
-   Checked on Windows with the window minimised for ten minutes.
-3. **The phone app.** Tabs, live chat, send and stop, then approvals,
-   questions and plans.
+2. **The computer's side.** Built: the view, the command list, pairing, and a
+   panel with the QR code and the paired phones. Still to do: check it on
+   Windows with the window minimised for ten minutes.
+3. **The phone app.** Built: tabs, live chat, send and stop, approvals,
+   questions, plans, and links. A link opens in the phone's browser, unless
+   its page is on the computer or its sign-in ends there (`localhost`): that
+   one can only be declined. One computer per phone for now.
 4. **Links that fail.** Every row of the table above, each with a test.
 5. **Later.** Notifications while the phone app is closed, pictures from the
    phone, other users.
@@ -103,8 +136,9 @@ Each ends with something that can be tried.
   addresses, times and amounts, never contents. Shared relays are $19 a
   month and the relay is open source, if that stops being enough.
 - A hidden window may be slowed by the system, and the core runs in one.
-  Tauri can turn that off on macOS (`background_throttling`) and cannot on
-  Windows or Linux, where it needs a workaround.
+  macOS freezes it after about five minutes, so that is turned off for the
+  main window (`background_throttling`, macOS 14 and later). Tauri cannot do
+  so on Windows or Linux, where it needs a workaround.
 - iroh has an open Windows bug (#4708) that loses replies when two endpoints
   dial each other. Only the phone dials here. Turning off segmentation
   offload is the way round it if it ever shows.

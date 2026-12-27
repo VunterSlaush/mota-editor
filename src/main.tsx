@@ -10,7 +10,8 @@ import "./ui/styles.css";
 blockReloadShortcuts();
 
 const context = createAppContext();
-void context.restoreWorkspace.execute();
+// After the workspace, which holds the setting that says whether to.
+void context.restoreWorkspace.execute().then(() => context.remoteControl.resume());
 
 /** Every icon's default size and weight — call sites override only where they differ. */
 const ICON_DEFAULTS = { size: 16, weight: "regular" } as const;

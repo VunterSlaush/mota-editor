@@ -4,6 +4,7 @@ import type { CommandInfo } from "../../core/entities/command";
 import type { ExtensionDescriptor } from "../../core/entities/extension";
 import type { SessionStats, TurnStat } from "../../core/entities/insights";
 import type { StdioServerSpec } from "../../core/entities/mcpServer";
+import type { PairedPhone } from "../../core/entities/pairedPhone";
 import type { ProviderId } from "../../core/entities/provider";
 import type { SubagentInfo } from "../../core/entities/subagent";
 import type { ProvisionEntry } from "../../core/entities/worktree";
@@ -40,6 +41,7 @@ import type { McpProbe, McpProbeResult } from "../../core/ports/mcpProbe";
 import type { NotificationPort } from "../../core/ports/notificationPort";
 import type { ProjectFiles } from "../../core/ports/projectFiles";
 import type { ProviderProbe, ProviderStatus } from "../../core/ports/providerProbe";
+import type { PairingCode, RemoteEvents, RemotePort } from "../../core/ports/remotePort";
 import type { ShellHistorySource } from "../../core/ports/shellHistorySource";
 import type {
   ShellOpenRequest,
@@ -1314,4 +1316,51 @@ export class DemoAppBadge implements AppBadgePort {
   async show(badge: AppBadge | null): Promise<void> {
     document.title = badge === null ? this.base : `(${badge.count}) ${this.base}`;
   }
+}
+
+/**
+ * A browser page cannot listen for a phone, so one is made up: it scans
+ * the code a moment after it is shown, and stays connected once accepted.
+ */
+export class DemoRemote implements RemotePort {
+  private static readonly PHONE: PairedPhone = { id: "demo-phone", name: "Demo phone" };
+  private events: RemoteEvents | null = null;
+  private scanning: ReturnType<typeof setTimeout> | undefined;
+
+  async start(events: RemoteEvents): Promise<readonly PairedPhone[]> {
+    await delay(300);
+    this.events = events;
+    return [];
+  }
+
+  async stop(): Promise<void> {
+    this.events = null;
+    clearTimeout(this.scanning);
+  }
+
+  async showCode(): Promise<PairingCode> {
+    await delay(300);
+    clearTimeout(this.scanning);
+    this.scanning = setTimeout(() => this.events?.asked(DemoRemote.PHONE), 4_000);
+    const picture =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path fill="#fff" d="M0 0h9v9H0z"/><path d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1zM5 5h1v1H5zM7 7h1v1H7zM6 6h1v1H6z"/></svg>';
+    return {
+      picture: `data:image/svg+xml,${encodeURIComponent(picture)}`,
+      lifetimeMs: 300_000,
+    };
+  }
+
+  async hideCode(): Promise<void> {
+    clearTimeout(this.scanning);
+  }
+
+  async accept(): Promise<void> {
+    this.events?.connected(DemoRemote.PHONE);
+  }
+
+  async decline(): Promise<void> {}
+
+  async forget(): Promise<void> {}
+
+  async send(): Promise<void> {}
 }

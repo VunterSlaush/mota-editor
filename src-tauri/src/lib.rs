@@ -18,6 +18,8 @@ mod git;
 mod history_file;
 mod project_files;
 mod provider_probe;
+mod remote_book;
+mod remote_session;
 mod runner;
 mod session_index;
 mod shell_env;
@@ -31,7 +33,9 @@ mod worktree;
 use acp_session::AcpSessions;
 use commands::RunningTurns;
 use extension_host::ExtensionHost;
+use remote_session::RemoteSession;
 use shell_session::ShellSessions;
+use tauri::utils::config::BackgroundThrottlingPolicy;
 
 pub fn run() {
     // Before anything resolves a program name: a Finder-launched macOS
@@ -51,6 +55,10 @@ pub fn run() {
                 .title("Mota Editor")
                 .inner_size(1100.0, 750.0)
                 .min_inner_size(640.0, 480.0)
+                // The core runs in this page, agents and paired phones
+                // included, and is needed most when nobody looks at it.
+                // macOS would freeze it a few minutes after it is hidden.
+                .background_throttling(BackgroundThrottlingPolicy::Disabled)
                 .on_navigation(|url| {
                     matches!(url.scheme(), "tauri" | "asset" | "about")
                         || matches!(
@@ -66,6 +74,7 @@ pub fn run() {
         .manage(worktree::Provisioning::default())
         .manage(ShellSessions::default())
         .manage(ExtensionHost::default())
+        .manage(RemoteSession::default())
         .invoke_handler(tauri::generate_handler![
             commands::start_turn,
             commands::warm_session,
@@ -151,6 +160,14 @@ pub fn run() {
             extension_host::extension_publish_event,
             extension_host::extension_respond,
             extension_host::extension_read_log,
+            remote_session::remote_start,
+            remote_session::remote_stop,
+            remote_session::remote_show_code,
+            remote_session::remote_hide_code,
+            remote_session::remote_accept_phone,
+            remote_session::remote_decline_phone,
+            remote_session::remote_forget_phone,
+            remote_session::remote_send,
         ])
         .build(tauri::generate_context!())
         .expect("error while running mota-editor")
@@ -168,6 +185,8 @@ pub fn run() {
                 // The user's terminals too — a shell tree survives the
                 // window closing unless it is felled deliberately.
                 app.state::<ShellSessions>().kill_all();
+                // So that a phone hears it now, not by waiting in vain.
+                app.state::<RemoteSession>().hang_up_on_exit();
             }
         });
 }

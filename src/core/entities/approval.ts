@@ -76,6 +76,14 @@ export function isPlanBypass(optionId: string): boolean {
 }
 
 /**
+ * True when choosing this means nothing will ask for approval from here
+ * on, whichever agent's word for it the option uses.
+ */
+export function landsInBypass(optionId: string): boolean {
+  return permissionOptionHint(optionId)?.endsWith(LANDS_IN.bypass) ?? false;
+}
+
+/**
  * One line explaining where an option leaves the session, or `undefined`
  * for the ordinary allow/deny options, which already say what they do.
  */

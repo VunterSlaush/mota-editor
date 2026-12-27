@@ -30,6 +30,7 @@ import {
   pendingQuestion,
 } from "../entities/message";
 import type { ModelCatalog } from "../entities/modelCatalog";
+import type { PairedPhone } from "../entities/pairedPhone";
 import type { PlanEntry } from "../entities/plan";
 import type { Project, ProjectDefaults } from "../entities/project";
 import { normalizedTabLabel } from "../entities/project";
@@ -230,6 +231,22 @@ export interface AppSettings {
   readonly terminalFontSize: number;
   /** Greyed-out completions in the terminal, from the user's history. */
   readonly terminalSuggestions: boolean;
+  /** Paired phones may see the tabs and act on them (ADR-0029). */
+  readonly remoteControl: boolean;
+}
+
+export interface RemotePhone extends PairedPhone {
+  readonly connected: boolean;
+}
+
+/** Where remote control stands, which the setting alone cannot say. */
+export interface RemoteState {
+  readonly status: "off" | "starting" | "on";
+  /** Why it is off though it was turned on. */
+  readonly problem?: string;
+  readonly phones: readonly RemotePhone[];
+  /** Phones that scanned the code and wait for the user's word. */
+  readonly asking: readonly PairedPhone[];
 }
 
 export interface AppState {
@@ -240,6 +257,7 @@ export interface AppState {
   readonly settings: AppSettings;
   /** Installed extensions, as the host last described them. */
   readonly extensions: readonly ExtensionDescriptor[];
+  readonly remote: RemoteState;
 }
 
 export const defaultSettings: AppSettings = {
@@ -259,6 +277,7 @@ export const defaultSettings: AppSettings = {
   terminalShell: "",
   terminalFontSize: 13,
   terminalSuggestions: true,
+  remoteControl: false,
 };
 
 export const initialState: AppState = {
@@ -266,6 +285,7 @@ export const initialState: AppState = {
   activeTabId: null,
   settings: defaultSettings,
   extensions: [],
+  remote: { status: "off", phones: [], asking: [] },
 };
 
 export type Action =
@@ -282,6 +302,7 @@ export type Action =
       settings?: AppSettings;
     }
   | { type: "settings/changed"; patch: Partial<AppSettings> }
+  | { type: "remote/changed"; patch: Partial<RemoteState> }
   | { type: "tab/opened"; project: Project }
   | { type: "tab/closed"; tabId: string }
   | { type: "worktree/preparing"; tabId: string }
@@ -513,6 +534,9 @@ export function reduce(state: AppState, action: Action): AppState {
 
     case "settings/changed":
       return { ...state, settings: { ...state.settings, ...action.patch } };
+
+    case "remote/changed":
+      return { ...state, remote: { ...state.remote, ...action.patch } };
 
     case "tab/opened": {
       // Re-activate rather than duplicate — but only among plain tabs.

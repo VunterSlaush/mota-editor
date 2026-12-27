@@ -14,7 +14,9 @@ use std::{env, fs, io};
 
 use qrcode::render::{svg, unicode};
 use qrcode::QrCode;
-use remote_link::{over_the_internet, ComputerEnd, EndpointId, Link, SecretKey, OFFER_LIFETIME};
+use remote_link::{
+    over_the_internet, Arrival, ComputerEnd, EndpointId, Link, SecretKey, OFFER_LIFETIME,
+};
 use serde_json::{json, Value};
 
 type Failure = Box<dyn std::error::Error>;
@@ -42,7 +44,8 @@ async fn main() -> Result<(), Failure> {
     endpoint.online().await;
 
     let phones = folder.join("phones");
-    let mut computer = ComputerEnd::listen(endpoint, computer_name(), known_phones(&phones));
+    let (computer, mut arrivals) =
+        ComputerEnd::listen(endpoint, computer_name(), known_phones(&phones));
     fs::write(folder.join("pairing.html"), PAGE)?;
 
     let answered = Answered::default();
@@ -53,12 +56,16 @@ async fn main() -> Result<(), Failure> {
                 &computer.offer_pairing().to_code(),
                 &folder.join("pairing.svg"),
             )?,
-            link = computer.next_phone() => {
-                let Some(link) = link else { return Ok(()) };
-                println!("+ {} connected", link.peer.name);
-                remember_phones(&phones, &computer.paired_phones())?;
-                tokio::spawn(talk(link, answered.clone()));
-            }
+            arrival = arrivals.next() => match arrival {
+                None => return Ok(()),
+                // Mota asks its user here.
+                Some(Arrival::WantsToPair(request)) => request.accept(),
+                Some(Arrival::Phone(link)) => {
+                    println!("+ {} connected", link.peer.name);
+                    remember_phones(&phones, &computer.paired_phones())?;
+                    tokio::spawn(talk(link, answered.clone()));
+                }
+            },
         }
     }
 }

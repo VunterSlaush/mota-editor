@@ -22,6 +22,10 @@ tokio = { version = "1", features = ["process", "io-util", "macros", "rt", "sync
 # The user's terminal needs a real pty (ConPTY on Windows, openpty
 # elsewhere) — see docs/adr/0009. Nothing else in the app spawns one.
 portable-pty = "0.9"
+# Remote control from a phone, off until the user turns it on: the
+# connection, and the code to scan. See docs/adr/0029-remote-control-from-a-phone.md.
+remote-link = { path = "remote-link" }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 
 # macOS draws its own dock badge — a red pill, whatever the state is —
 # so the app-level indicator has to take the dock tile over and paint it

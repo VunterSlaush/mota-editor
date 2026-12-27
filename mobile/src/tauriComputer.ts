@@ -7,7 +7,8 @@ import {
   requestPermissions,
   scan,
 } from "@tauri-apps/plugin-barcode-scanner";
-import type { ComputerMessage, LinkState } from "./conversation";
+import type { ComputerMessage, PhoneMessage } from "../../src/core/entities/remote";
+import type { LinkState } from "./phoneState";
 import type { RemoteComputer } from "./remoteComputer";
 
 const NO_CAMERA =
@@ -56,8 +57,8 @@ export class TauriComputer implements RemoteComputer {
     return invoke("pair", { code });
   }
 
-  say(id: string, text: string): Promise<void> {
-    return invoke("say", { message: { id, text } });
+  say(message: PhoneMessage): Promise<void> {
+    return invoke("say", { message });
   }
 
   wake(): Promise<void> {

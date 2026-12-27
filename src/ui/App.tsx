@@ -24,7 +24,7 @@ import { ChatPanel } from "./components/ChatPanel";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { EmptyState } from "./components/EmptyState";
 import type { ExtensionPanelsView } from "./components/ExtensionPanel";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type SettingsSection } from "./components/SettingsModal";
 import { TabBar } from "./components/TabBar";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { projectFileActions } from "./fileActions";
@@ -51,7 +51,9 @@ export function App({ context }: { context: AppContext }) {
   const [rightPanels, setRightPanels] = useState<Readonly<Record<string, RightPanel>>>(
     {},
   );
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // The section settings are open on, or null while they are closed.
+  const [settingsAt, setSettingsAt] = useState<SettingsSection | null>(null);
+  const settingsOpen = settingsAt !== null;
   // The tab a close is waiting on an answer about, and the tabs a quit
   // is. Null in both cases means nothing was asked.
   const [closingTabId, setClosingTabId] = useState<string | null>(null);
@@ -291,7 +293,18 @@ export function App({ context }: { context: AppContext }) {
     (terminalId: string) => context.readTerminalOutput(activeProjectId, terminalId),
     [context, activeProjectId],
   );
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const remoteActions = useMemo(
+    () => ({
+      turnOn: () => void context.remoteControl.turnOn(),
+      turnOff: () => void context.remoteControl.turnOff(),
+      showCode: () => context.remoteControl.showCode(),
+      hideCode: () => void context.remoteControl.hideCode(),
+      forget: (phoneId: string) => void context.remoteControl.forget(phoneId),
+    }),
+    [context],
+  );
+  const askingPhone = state.remote.asking[0];
+  const closeSettings = useCallback(() => setSettingsAt(null), []);
   const requestCloseTab = useCallback(
     (tabId: string) => {
       if (context.closeProject.needsConfirmation(tabId)) setClosingTabId(tabId);
@@ -367,6 +380,8 @@ export function App({ context }: { context: AppContext }) {
         onOpenProject={() => void context.openProject.execute()}
         onRename={(tabId, label) => void context.renameTab.execute(tabId, label)}
         onRecolor={(tabId, color) => void context.recolorTab.execute(tabId, color)}
+        remote={state.remote}
+        onOpenRemote={() => setSettingsAt("remote")}
       />
       {tab ? (
         <ChatPanel
@@ -387,7 +402,7 @@ export function App({ context }: { context: AppContext }) {
           rightPanel={rightPanel}
           onSelectRightPanel={selectRightPanel}
           shells={shells}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => setSettingsAt("defaults")}
           loadHistory={(onRefresh) =>
             context.sessionHistory.list(tab.project.id, onRefresh)
           }
@@ -514,8 +529,9 @@ export function App({ context }: { context: AppContext }) {
       ) : (
         <EmptyState onOpenProject={() => void context.openProject.execute()} />
       )}
-      {settingsOpen && (
+      {settingsAt && (
         <SettingsModal
+          startAt={settingsAt}
           modelCatalogs={state.modelCatalogs}
           discoverModels={discoverModels}
           modelCatalog={state.modelCatalogs?.[state.settings.defaultProvider]}
@@ -569,6 +585,7 @@ export function App({ context }: { context: AppContext }) {
               ? context.subtasks.suggestPresets(tab.project.id)
               : Promise.resolve({ presets: [], problem: "No project open." })
           }
+          remote={{ state: state.remote, ...remoteActions }}
           onClose={closeSettings}
         />
       )}
@@ -602,6 +619,16 @@ export function App({ context }: { context: AppContext }) {
             setQuitBlockedBy(null);
             void context.quitApp.execute();
           }}
+        />
+      )}
+      {askingPhone && (
+        <ConfirmDialog
+          key={askingPhone.id}
+          title={`Let “${askingPhone.name || "a phone"}” control Mota?`}
+          message="It just scanned your code. From now on it can read every open tab, send prompts and answer approvals, until you remove it in Settings. If it isn't yours, cancel."
+          confirmLabel="Accept phone"
+          onCancel={() => void context.remoteControl.decline(askingPhone.id)}
+          onConfirm={() => void context.remoteControl.accept(askingPhone.id)}
         />
       )}
       {/* Last, so it draws over everything it can describe. */}

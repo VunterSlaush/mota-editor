@@ -405,6 +405,27 @@ body {
   color: var(--text);
 }
 
+/* Pushed to the far end, away from what is clicked all day. */
+.remote-sign {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.remote-sign:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+.remote-sign--connected {
+  color: var(--success);
+}
+
 /* ---- Tab menu ---- */
 /* Fixed and hidden until measured: where it goes depends on how big it
    turned out, so it is drawn once before it is placed. */
@@ -2712,6 +2733,37 @@ body {
   font-size: 11px;
   color: var(--text-dim);
   white-space: pre-wrap;
+}
+
+/* Remote control: the code beside what to do with it. */
+.remote-code {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 0;
+}
+
+/* White whatever the theme: a camera needs the contrast and the margin. */
+.remote-code__picture {
+  flex: none;
+  width: 240px;
+  height: 240px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.remote-code__text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.remote-problem {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--error);
 }
 
 /* Removing a worktree: the trash on the row, then the confirm beneath. */

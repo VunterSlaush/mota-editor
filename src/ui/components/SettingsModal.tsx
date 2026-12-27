@@ -1,5 +1,6 @@
 import {
   ChartBar,
+  DeviceMobile,
   FlowArrow,
   Gauge,
   GitFork,
@@ -33,6 +34,7 @@ import { SettingsDefaults } from "./SettingsDefaults";
 import { SettingsExtensions } from "./SettingsExtensions";
 import { SettingsInsights } from "./SettingsInsights";
 import { SettingsProviders } from "./SettingsProviders";
+import { type RemoteView, SettingsRemote } from "./SettingsRemote";
 import { SettingsSubtasks } from "./SettingsSubtasks";
 import { SettingsTerminal } from "./SettingsTerminal";
 import { SettingsTheme } from "./SettingsTheme";
@@ -50,11 +52,14 @@ export type SettingsSection =
   | "worktrees"
   | "subtasks"
   | "terminal"
+  | "remote"
   | "usage"
   | "insights"
   | "theme";
 
 interface Props {
+  /** The section to open on. */
+  startAt: SettingsSection;
   modelCatalogs?: Partial<Record<ProviderId, ModelCatalog>>;
   discoverModels: (provider: ProviderId) => Promise<void>;
   modelCatalog?: ModelCatalog;
@@ -95,6 +100,7 @@ interface Props {
     presets: readonly BoundaryPreset[],
   ) => Promise<string | undefined>;
   onSuggestBoundaryPresets: () => Promise<SuggestedPresets>;
+  remote: RemoteView;
   onClose: () => void;
 }
 
@@ -109,6 +115,7 @@ const SECTIONS: readonly { id: SettingsSection; label: string; Icon: typeof Slid
     { id: "worktrees", label: "Worktrees", Icon: GitFork },
     { id: "subtasks", label: "Subtasks", Icon: TreeStructure },
     { id: "terminal", label: "Terminal", Icon: Terminal },
+    { id: "remote", label: "Remote control", Icon: DeviceMobile },
     { id: "usage", label: "Usage", Icon: Gauge },
     { id: "insights", label: "Insights", Icon: ChartBar },
     { id: "theme", label: "Theme", Icon: Palette },
@@ -120,6 +127,7 @@ const SECTIONS: readonly { id: SettingsSection; label: string; Icon: typeof Slid
  * right. Every change saves immediately; there is no OK button to forget.
  */
 export function SettingsModal({
+  startAt,
   modelCatalogs,
   discoverModels,
   modelCatalog,
@@ -147,9 +155,10 @@ export function SettingsModal({
   loadFolders,
   onSaveBoundaryPresets,
   onSuggestBoundaryPresets,
+  remote,
   onClose,
 }: Props) {
-  const [section, setSection] = useState<SettingsSection>("defaults");
+  const [section, setSection] = useState<SettingsSection>(startAt);
 
   // Escape closes from anywhere in the dialog, including the pickers.
   useEffect(() => {
@@ -262,6 +271,7 @@ export function SettingsModal({
           {section === "terminal" && (
             <SettingsTerminal settings={settings} onChange={onChange} />
           )}
+          {section === "remote" && <SettingsRemote remote={remote} />}
           {section === "usage" && (
             <SettingsUsage
               settings={settings}

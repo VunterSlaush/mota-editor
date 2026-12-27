@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import type { ComputerMessage, RemoteTab } from "../../src/core/entities/remote";
+import {
+  follow,
+  initialPhoneState,
+  type LinkState,
+  type PhoneEvent,
+  type PhoneState,
+  unanswered,
+} from "./phoneState";
+
+const online: LinkState = { state: "online", computer: "Desk" };
+const offline: LinkState = { state: "offline", computer: "Desk", why: "asleep" };
+
+const after = (...events: PhoneEvent[]): PhoneState =>
+  events.reduce(follow, initialPhoneState);
+
+const link = (state: LinkState | null): PhoneEvent => ({
+  type: "linkChanged",
+  link: state,
+});
+const heard = (message: ComputerMessage): PhoneEvent => ({ type: "heard", message });
+const listed = (...ids: string[]): PhoneEvent =>
+  heard({ type: "tabs", tabs: ids.map(tab) });
+const opened = (tabId: string | null): PhoneEvent => ({ type: "tabOpened", tabId });
+const prompted = (id: string): PhoneEvent => ({
+  type: "asked",
+  command: { type: "send", id, tabId: "t1", text: `text ${id}` },
+});
+const chatOf = (tabId: string, text: string): PhoneEvent =>
+  heard({
+    type: "chat",
+    tabId,
+    first: 0,
+    count: 1,
+    changes: [{ index: 0, message: { id: "m1", role: "user", text } }],
+  });
+
+function tab(id: string): RemoteTab {
+  return {
+    id,
+    label: id,
+    provider: "claude",
+    status: "idle",
+    activity: "",
+    busy: false,
+    queued: 0,
+  };
+}
+
+describe("the phone", () => {
+  it("shows the chat it opened, and not one it has left", () => {
+    const now = after(listed("t1", "t2"), opened("t2"), chatOf("t1", "old"));
+    expect(now.chat).toBeNull();
+    expect(follow(now, chatOf("t2", "new")).chat?.messages[0].text).toBe("new");
+  });
+
+  it("goes back to the list when the tab is closed on the computer", () => {
+    const now = after(listed("t1", "t2"), opened("t1"), chatOf("t1", "a"), listed("t2"));
+    expect(now).toMatchObject({ openTabId: null, chat: null });
+  });
+
+  it("keeps the chat on screen while the computer is away", () => {
+    const now = after(
+      link(online),
+      listed("t1"),
+      opened("t1"),
+      chatOf("t1", "a"),
+      link(offline),
+    );
+    expect(now.chat?.messages).toHaveLength(1);
+    expect(now.tabs).toHaveLength(1);
+  });
+
+  it("counts connections, however often the same one reports", () => {
+    const now = after(link(online), link(online), link(offline), link(online));
+    expect(now.connection).toBe(2);
+  });
+
+  it("forgets everything with the computer", () => {
+    const now = after(link(online), listed("t1"), opened("t1"), link(null));
+    expect(now).toEqual(initialPhoneState);
+  });
+
+  it("knows what to ask again after a break", () => {
+    const now = after(prompted("a"), prompted("b"), heard({ type: "answer", id: "a" }));
+    expect(unanswered(now).map((command) => command.id)).toEqual(["b"]);
+  });
+
+  it("keeps a refused prompt until its reason is read, without asking again", () => {
+    const refused = after(
+      prompted("a"),
+      heard({ type: "answer", id: "a", refused: "No." }),
+    );
+    expect(refused.sent).toMatchObject([{ refused: "No." }]);
+    expect(unanswered(refused)).toEqual([]);
+    expect(follow(refused, { type: "refusalRead", id: "a" }).sent).toEqual([]);
+  });
+
+  it("skips what a newer computer says that it does not know", () => {
+    const news = { type: "news" } as unknown as ComputerMessage;
+    expect(after(heard(news))).toEqual(initialPhoneState);
+  });
+});

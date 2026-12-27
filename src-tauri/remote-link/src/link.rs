@@ -89,14 +89,11 @@ impl LinkMonitor {
 impl Link {
     pub(crate) fn new(
         connection: Connection,
-        name: String,
+        peer: Peer,
         (send, receive): (SendStream, RecvStream),
     ) -> Self {
         Self {
-            peer: Peer {
-                id: connection.remote_id(),
-                name,
-            },
+            peer,
             outbox: Outbox(send),
             inbox: Inbox(receive),
             monitor: LinkMonitor(connection),

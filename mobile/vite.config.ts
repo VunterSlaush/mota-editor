@@ -13,6 +13,8 @@ export default defineConfig({
     port: 1530,
     strictPort: true,
     host: host ?? false,
+    // The wire format, and what the chat is drawn with, are the desktop's.
+    fs: { allow: [".."] },
     hmr: host ? { protocol: "ws", host, port: 1531 } : undefined,
   },
   build: { target: "es2022", outDir: "dist" },

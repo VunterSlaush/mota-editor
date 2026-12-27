@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   declineOption,
   isDecline,
+  landsInBypass,
   pendingPlanApproval,
   permissionOptionHint,
 } from "./approval";
@@ -88,6 +89,24 @@ describe("approval entity", () => {
     // planning" needs no help — so the shared id must stay silent.
     expect(permissionOptionHint("reject")).toBeUndefined();
   });
+});
+
+describe("landsInBypass", () => {
+  it.each([
+    "mota-plan-bypass:exit-plan-auto",
+    "exit-plan-bypass",
+    "exit-plan-clear-bypass",
+    "bypassPermissions",
+  ])("knows %s stops every question", (optionId) => {
+    expect(landsInBypass(optionId)).toBe(true);
+  });
+
+  it.each(["exit-plan-auto", "exit-plan-default", "allow", "reject"])(
+    "leaves %s alone",
+    (optionId) => {
+      expect(landsInBypass(optionId)).toBe(false);
+    },
+  );
 });
 
 describe("declining a plan", () => {

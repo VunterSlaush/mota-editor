@@ -15,6 +15,7 @@ import {
   DemoPastedImageStore,
   DemoProjectFiles,
   DemoProviderProbe,
+  DemoRemote,
   DemoShell,
   DemoShellHistory,
   DemoTranscriptStore,
@@ -40,6 +41,7 @@ import { TauriNotifications } from "../adapters/tauri/tauriNotifications";
 import { TauriPastedImageStore } from "../adapters/tauri/tauriPastedImageStore";
 import { TauriProjectFiles } from "../adapters/tauri/tauriProjectFiles";
 import { TauriProviderProbe } from "../adapters/tauri/tauriProviderProbe";
+import { TauriRemote } from "../adapters/tauri/tauriRemote";
 import { TauriShell } from "../adapters/tauri/tauriShell";
 import { TauriShellHistory } from "../adapters/tauri/tauriShellHistory";
 import { TauriTranscriptStore } from "../adapters/tauri/tauriTranscriptStore";
@@ -76,7 +78,9 @@ import { LoadGitChanges } from "../core/usecases/loadGitChanges";
 import { LoadInsights } from "../core/usecases/loadInsights";
 import { ManageExtensions } from "../core/usecases/manageExtensions";
 import { OpenProject } from "../core/usecases/openProject";
+import { RunPhoneCommand } from "../core/usecases/phoneCommand";
 import { QuitApp } from "../core/usecases/quitApp";
+import { RemoteControl } from "../core/usecases/remoteControl";
 import { ReorderTabs } from "../core/usecases/reorderTabs";
 import { RespondLink } from "../core/usecases/respondLink";
 import { RespondPermission, RespondQuestion } from "../core/usecases/respondPermission";
@@ -164,6 +168,8 @@ export interface AppContext {
   readonly shells: Shells;
   /** Historical usage report for the settings Insights section. */
   readonly loadInsights: (range: InsightsRange) => Promise<InsightsReport>;
+  /** Paired phones: a second view of the same tabs. */
+  readonly remoteControl: RemoteControl;
   readonly discoverModels: DiscoverModels;
   readonly providerProbe: ProviderProbe;
   /** Measures what an MCP server's tools cost on every request. */
@@ -270,6 +276,20 @@ export function createAppContext(): AppContext {
   );
 
   const providerProbe = inTauri ? new TauriProviderProbe() : new DemoProviderProbe();
+
+  // Shared: what the screen drives is what a paired phone drives.
+  const cancelTurn = new CancelTurn(store, agentGateway);
+  const respondPermission = new RespondPermission(store, agentGateway, workspaceStore);
+  const respondQuestion = new RespondQuestion(store, agentGateway);
+  const respondLink = new RespondLink(store, agentGateway);
+  const updateSettings = new UpdateSettings(store, workspaceStore);
+  const phoneCommands = new RunPhoneCommand(store, {
+    sendPrompt,
+    cancelTurn,
+    respondPermission,
+    respondQuestion,
+    respondLink,
+  });
   return {
     store,
     discoverModels: new DiscoverModels(store, providerProbe),
@@ -324,10 +344,10 @@ export function createAppContext(): AppContext {
     ),
     sendPrompt,
     editDraft: new EditDraft(store),
-    cancelTurn: new CancelTurn(store, agentGateway),
-    respondPermission: new RespondPermission(store, agentGateway, workspaceStore),
-    respondQuestion: new RespondQuestion(store, agentGateway),
-    respondLink: new RespondLink(store, agentGateway),
+    cancelTurn,
+    respondPermission,
+    respondQuestion,
+    respondLink,
     cancelSubagent: new CancelSubagent(store, agentGateway),
     rewind: new Rewind(store, agentGateway, checkpoints, (tabId) =>
       sendPrompt.saveTranscript(tabId),
@@ -354,7 +374,13 @@ export function createAppContext(): AppContext {
       agentGateway,
       workspaceStore,
     ),
-    updateSettings: new UpdateSettings(store, workspaceStore),
+    updateSettings,
+    remoteControl: new RemoteControl(
+      store,
+      inTauri ? new TauriRemote() : new DemoRemote(),
+      phoneCommands,
+      updateSettings,
+    ),
     providerProbe,
     mcpProbe,
     filePicker,

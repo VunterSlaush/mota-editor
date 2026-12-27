@@ -36,11 +36,12 @@ const URGENCY: readonly TabStatus[] = ["needsInput", "error", "busy", "done", "i
 /** One row per tab, the most urgent first and tab order within that. */
 export function runsOverview(tabs: readonly TabState[]): RunRow[] {
   return tabs
-    .map(rowFor)
+    .map(runRow)
     .sort((a, b) => URGENCY.indexOf(a.status) - URGENCY.indexOf(b.status));
 }
 
-function rowFor(tab: TabState): RunRow {
+/** What one open tab's agent is doing. */
+export function runRow(tab: TabState): RunRow {
   const status = tabStatus(tab);
   return {
     tabId: tab.project.id,

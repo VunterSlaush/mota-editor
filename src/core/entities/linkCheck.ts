@@ -19,6 +19,17 @@ export function checkLink(address: string): LinkCheck | null {
   return { href: url.href, host: url.host, warnings: warningsFor(url) };
 }
 
+/**
+ * True for a page that only opens on the computer the agent runs on: one it
+ * serves itself, or a sign-in whose last step leads back to it.
+ */
+export function needsThisComputer(address: string): boolean {
+  const url = parseUrl(address);
+  if (!url) return false;
+  const comesBackTo = parseUrl(url.searchParams.get("redirect_uri") ?? "");
+  return [url, comesBackTo].some((page) => page && isThisComputer(page.hostname));
+}
+
 function warningsFor(url: URL): string[] {
   const warnings: string[] = [];
   // Parsing has already turned look-alike letters into their "xn--"

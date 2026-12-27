@@ -3,21 +3,24 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use iroh::endpoint::{Connection, Incoming};
+use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointId};
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::frame::{read_frame, write_frame, LONGEST_INTRODUCTION};
-use crate::link::Link;
+use crate::link::{Link, Peer};
 use crate::network::ALPN;
-use crate::pairing::{PairingDesk, PairingOffer, Refusal, Verdict};
+use crate::pairing::{PairingDesk, PairingOffer, PairingSecret, Refusal, Verdict};
 use crate::phone::Introduction;
 
 /// How long a stranger may keep us waiting for its introduction.
 const INTRODUCTION_PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long the user has to accept a new phone.
+pub(crate) const ANSWER_PATIENCE: Duration = Duration::from_secs(60);
 
 /// How long to leave a refused phone to read why.
 const FAREWELL_PATIENCE: Duration = Duration::from_secs(2);
@@ -30,11 +33,50 @@ pub(crate) enum Answer {
     Refused(Refusal),
 }
 
-/// Listens for as long as it exists.
+/// Who is at the door.
+pub enum Arrival {
+    /// A phone that has been let in.
+    Phone(Link),
+    /// A phone that scanned the code, and waits for the user's word.
+    WantsToPair(PairingRequest),
+}
+
+/// A question for the user. Dropped unanswered, it is a no.
+pub struct PairingRequest {
+    /// The name is the phone's own word for itself, and proves nothing.
+    pub phone: Peer,
+    answer: oneshot::Sender<()>,
+}
+
+impl PairingRequest {
+    /// Lets the phone in, now and from now on.
+    pub fn accept(self) {
+        // Nobody left to hear it means the phone has given up.
+        let _ = self.answer.send(());
+    }
+
+    /// Resolves when there is nothing left to answer: the phone has gone,
+    /// or has waited too long.
+    pub async fn withdrawn(&mut self) {
+        self.answer.closed().await;
+    }
+}
+
+/// Everyone who comes to the door, in order. Apart from the computer's end
+/// so that waiting for one does not keep the rest of it from being used.
+pub struct Arrivals(mpsc::Receiver<Arrival>);
+
+impl Arrivals {
+    /// `None` once the computer has stopped listening.
+    pub async fn next(&mut self) -> Option<Arrival> {
+        self.0.recv().await
+    }
+}
+
+/// Decides who comes in, and lists who may come back.
 pub struct ComputerEnd {
     endpoint: Endpoint,
     desk: Arc<Mutex<PairingDesk>>,
-    arrivals: mpsc::Receiver<Link>,
     listening: JoinHandle<()>,
 }
 
@@ -44,22 +86,28 @@ impl ComputerEnd {
         endpoint: Endpoint,
         name: String,
         paired: impl IntoIterator<Item = EndpointId>,
-    ) -> Self {
+    ) -> (Self, Arrivals) {
         endpoint.set_alpns(vec![ALPN.to_vec()]);
         let desk = Arc::new(Mutex::new(PairingDesk::with_paired(paired)));
-        let (admitted, arrivals) = mpsc::channel(1);
+        let (announce, arrivals) = mpsc::channel(1);
         let door = Door {
             desk: desk.clone(),
             name: name.into(),
-            admitted,
+            announce,
         };
         let listening = tokio::spawn(door.answer_everyone(endpoint.clone()));
-        Self {
+        let computer = Self {
             endpoint,
             desk,
-            arrivals,
             listening,
-        }
+        };
+        (computer, Arrivals(arrivals))
+    }
+
+    /// Resolves once a phone elsewhere could find us: a code shown before
+    /// that only works on this network. It may never resolve.
+    pub async fn reachable_from_anywhere(&self) {
+        self.endpoint.online().await;
     }
 
     /// Puts a new code up and takes the previous one down.
@@ -69,9 +117,9 @@ impl ComputerEnd {
         offer
     }
 
-    /// The next phone to be let in, or `None` once the network is gone.
-    pub async fn next_phone(&mut self) -> Option<Link> {
-        self.arrivals.recv().await
+    /// Takes the code down before anyone has used it.
+    pub fn withdraw_offer(&self) {
+        lock(&self.desk).close();
     }
 
     pub fn paired_phones(&self) -> Vec<EndpointId> {
@@ -83,7 +131,8 @@ impl ComputerEnd {
         lock(&self.desk).forget(phone);
     }
 
-    pub async fn stop(self) {
+    /// Hangs up on everyone, and answers nobody from here on.
+    pub async fn stop(&self) {
         self.listening.abort();
         self.endpoint.close().await;
     }
@@ -97,8 +146,10 @@ fn lock(desk: &Mutex<PairingDesk>) -> MutexGuard<'_, PairingDesk> {
 struct Door {
     desk: Arc<Mutex<PairingDesk>>,
     name: Arc<str>,
-    admitted: mpsc::Sender<Link>,
+    announce: mpsc::Sender<Arrival>,
 }
+
+type Streams = (SendStream, RecvStream);
 
 impl Door {
     /// Each caller gets a task, so one that says nothing holds up nobody.
@@ -110,44 +161,93 @@ impl Door {
 
     async fn answer(self, caller: Incoming) {
         let Ok(connection) = caller.await else { return };
-        let welcome = timeout(INTRODUCTION_PATIENCE, self.hear(connection)).await;
-        if let Ok(Some(link)) = welcome {
-            // Nobody left to receive it means we are shutting down.
-            let _ = self.admitted.send(link).await;
+        let heard = timeout(INTRODUCTION_PATIENCE, hear(&connection)).await;
+        let Ok(Some((introduction, streams))) = heard else {
+            return;
+        };
+        let phone = Peer {
+            id: connection.remote_id(),
+            name: introduction.name,
+        };
+        match self.admit(&connection, &phone, introduction.secret).await {
+            Ok(()) => self.welcome(connection, phone, streams).await,
+            Err(refusal) => refuse(connection, refusal, streams).await,
         }
     }
 
-    /// `None` when the caller was refused, or left before it was not.
-    async fn hear(&self, connection: Connection) -> Option<Link> {
-        let (mut send, mut receive) = connection.accept_bi().await.ok()?;
-        let introduction: Introduction =
-            read_frame(&mut receive, LONGEST_INTRODUCTION).await.ok()?;
-        if let Err(refusal) = self.admit(connection.remote_id(), &introduction) {
-            write_frame(&mut send, &Answer::Refused(refusal))
-                .await
-                .ok()?;
-            let _ = send.finish();
-            let _ = timeout(FAREWELL_PATIENCE, connection.closed()).await;
-            return None;
+    async fn admit(
+        &self,
+        connection: &Connection,
+        phone: &Peer,
+        secret: Option<PairingSecret>,
+    ) -> Result<(), Refusal> {
+        match self.judge(phone.id, secret) {
+            Verdict::Known => Ok(()),
+            Verdict::Refused(refusal) => Err(refusal),
+            Verdict::MayPair if self.user_accepts(connection, phone).await => {
+                lock(&self.desk).pair(phone.id);
+                Ok(())
+            }
+            Verdict::MayPair => Err(Refusal::Declined),
         }
+    }
+
+    /// Spends the code under the lock it is judged under, so that it cannot
+    /// serve two phones that arrive together.
+    fn judge(&self, phone: EndpointId, secret: Option<PairingSecret>) -> Verdict {
+        let mut desk = lock(&self.desk);
+        let verdict = desk.judge(phone, secret.as_ref(), Instant::now());
+        if verdict == Verdict::MayPair {
+            desk.close();
+        }
+        verdict
+    }
+
+    async fn user_accepts(&self, connection: &Connection, phone: &Peer) -> bool {
+        let (answer, accepted) = oneshot::channel();
+        let request = PairingRequest {
+            phone: phone.clone(),
+            answer,
+        };
+        if self
+            .announce
+            .send(Arrival::WantsToPair(request))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        tokio::select! {
+            accepted = timeout(ANSWER_PATIENCE, accepted) => matches!(accepted, Ok(Ok(()))),
+            _ = connection.closed() => false,
+        }
+    }
+
+    async fn welcome(&self, connection: Connection, phone: Peer, mut streams: Streams) {
         let welcome = Answer::Welcome {
             name: self.name.to_string(),
         };
-        write_frame(&mut send, &welcome).await.ok()?;
-        Some(Link::new(connection, introduction.name, (send, receive)))
-    }
-
-    /// Judges and pairs under one lock, so a code cannot admit two phones
-    /// that arrive together.
-    fn admit(&self, phone: EndpointId, introduction: &Introduction) -> Result<(), Refusal> {
-        let mut desk = lock(&self.desk);
-        match desk.judge(phone, introduction.secret.as_ref(), Instant::now()) {
-            Verdict::Known => Ok(()),
-            Verdict::MayPair => {
-                desk.pair(phone);
-                Ok(())
-            }
-            Verdict::Refused(refusal) => Err(refusal),
+        if write_frame(&mut streams.0, &welcome).await.is_ok() {
+            let link = Link::new(connection, phone, streams);
+            // Nobody left to receive it means we are shutting down.
+            let _ = self.announce.send(Arrival::Phone(link)).await;
         }
+    }
+}
+
+/// `None` when the caller left, or said something that is no introduction.
+async fn hear(connection: &Connection) -> Option<(Introduction, Streams)> {
+    let (send, mut receive) = connection.accept_bi().await.ok()?;
+    let introduction = read_frame(&mut receive, LONGEST_INTRODUCTION).await.ok()?;
+    Some((introduction, (send, receive)))
+}
+
+async fn refuse(connection: Connection, refusal: Refusal, (mut send, _): Streams) {
+    if write_frame(&mut send, &Answer::Refused(refusal))
+        .await
+        .is_ok()
+    {
+        let _ = send.finish();
+        let _ = timeout(FAREWELL_PATIENCE, connection.closed()).await;
     }
 }
