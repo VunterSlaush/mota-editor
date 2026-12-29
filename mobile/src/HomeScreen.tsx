@@ -1,88 +1,148 @@
-import { DotsThree, Plus } from "@phosphor-icons/react";
+import { CaretDown, DotsThree, Plus, QrCode } from "@phosphor-icons/react";
 import { useState } from "react";
 import { formatCost } from "../../src/core/entities/cost";
 import type { RemoteTab } from "../../src/core/entities/remote";
 import type { TabStatus } from "../../src/core/entities/tabStatus";
+import { Confirm } from "./Confirm";
 import type { Followed } from "./fleet";
+import { foldedIn, keepFolded, summaryOf, toggled } from "./folded";
 import { LinkLine } from "./LinkLine";
+import type { PhoneState } from "./phoneState";
+import { TooOld } from "./TooOld";
 
 interface Props {
   readonly followed: readonly Followed[];
   readonly onAdd: () => void;
+  readonly onNewTab: (computerId: string) => void;
   readonly onForget: (computerId: string) => void;
 }
 
 /** Every computer with its tabs. */
-export function HomeScreen({ followed, onAdd, onForget }: Props) {
+export function HomeScreen({ followed, onAdd, onNewTab, onForget }: Props) {
+  const [folded, setFolded] = useState(() => foldedIn(localStorage));
+  const fold = (id: string) => {
+    const next = toggled(folded, id);
+    setFolded(next);
+    keepFolded(localStorage, next);
+  };
   return (
     <main>
       <header>
-        <div className="who">
-          <strong>{followed.length === 1 ? "Your computer" : "Your computers"}</strong>
-        </div>
-        <button
-          type="button"
-          className="round"
-          aria-label="Add a computer"
-          onClick={onAdd}
-        >
-          <Plus size={20} />
-        </button>
+        <strong>{followed.length === 1 ? "Your computer" : "Your computers"}</strong>
       </header>
       <div className="tabs">
-        {followed.map((one) => (
+        {followed.map(({ follower, now }) => (
           <Computer
-            key={one.follower.id}
-            followed={one}
-            onForget={() => onForget(one.follower.id)}
+            key={follower.id}
+            now={now}
+            isFolded={folded.has(follower.id)}
+            onFold={() => fold(follower.id)}
+            onOpen={(tabId) => follower.openTab(tabId)}
+            onNewTab={() => onNewTab(follower.id)}
+            onForget={() => onForget(follower.id)}
           />
         ))}
+        <button type="button" className="quiet add-computer" onClick={onAdd}>
+          <QrCode size={20} /> Add a computer
+        </button>
       </div>
     </main>
   );
 }
 
-function Computer({ followed, onForget }: { followed: Followed; onForget: () => void }) {
-  const { follower, now } = followed;
-  const { link, tabs } = now;
-  const [isAsking, setIsAsking] = useState(false);
+interface ComputerProps {
+  readonly now: PhoneState;
+  readonly isFolded: boolean;
+  readonly onFold: () => void;
+  readonly onOpen: (tabId: string) => void;
+  readonly onNewTab: () => void;
+  readonly onForget: () => void;
+}
+
+function Computer(props: ComputerProps) {
+  const { now, isFolded, onFold, onOpen, onNewTab, onForget } = props;
+  const { computer, state } = now.link;
+  const [asking, setAsking] = useState<"forget" | "update" | null>(null);
+  const canOpenTabs = now.accepts.includes("openProject");
   return (
-    <section className="computer">
+    <section className={`computer computer--${state}`}>
       <div className="computer__name">
-        <div className="who">
-          <strong>{link.computer}</strong>
-          <LinkLine link={link} />
-        </div>
+        <button
+          type="button"
+          className="computer__fold"
+          aria-expanded={!isFolded}
+          onClick={onFold}
+        >
+          <CaretDown size={16} weight="bold" />
+          <span className="who">
+            <strong>{computer}</strong>
+            {isFolded ? <FoldedLine now={now} /> : <LinkLine link={now.link} />}
+          </span>
+        </button>
         <button
           type="button"
           className="round quiet"
-          aria-label={`Forget ${link.computer}`}
-          aria-expanded={isAsking}
-          onClick={() => setIsAsking(!isAsking)}
+          aria-label={`New tab on ${computer}`}
+          disabled={state !== "online" || now.tabs === null}
+          onClick={canOpenTabs ? onNewTab : () => setAsking("update")}
         >
-          <DotsThree size={24} weight="bold" />
+          <Plus size={22} weight="bold" />
+        </button>
+        <button
+          type="button"
+          className="round quiet"
+          aria-label={`Forget ${computer}`}
+          aria-expanded={asking === "forget"}
+          onClick={() => setAsking(asking === "forget" ? null : "forget")}
+        >
+          <DotsThree size={26} weight="bold" />
         </button>
       </div>
-      {isAsking && (
-        <Forget
-          computer={link.computer}
-          onCancel={() => setIsAsking(false)}
-          onForget={onForget}
+      {asking === "forget" && (
+        <Confirm
+          question={`Forget ${computer}? To connect again you need a new code from it.`}
+          yes="Forget"
+          look="danger"
+          onCancel={() => setAsking(null)}
+          onYes={onForget}
         />
       )}
-      {tabs === null && link.state === "online" && <p className="note">Loading…</p>}
-      {tabs?.length === 0 && <p className="note">No tabs are open on this computer.</p>}
-      {tabs?.map((tab) => (
-        <TabRow key={tab.id} tab={tab} onOpen={() => follower.openTab(tab.id)} />
-      ))}
+      {asking === "update" && (
+        <TooOld computer={computer} to="open tabs" onRead={() => setAsking(null)} />
+      )}
+      {!isFolded && <Tabs now={now} onOpen={onOpen} />}
     </section>
   );
+}
+
+/** What its tabs would say, unless there is trouble with the computer itself. */
+function FoldedLine({ now: { link, tabs } }: Pick<ComputerProps, "now">) {
+  if (link.state !== "online" || tabs === null) return <LinkLine link={link} />;
+  const waits = tabs.some((tab) => tab.status === "needsInput");
+  return (
+    <small className={`link-line link-line--${waits ? "waiting" : "online"}`}>
+      <span className="dot" />
+      <span>{summaryOf(tabs)}</span>
+    </small>
+  );
+}
+
+function Tabs({ now: { link, tabs }, onOpen }: Pick<ComputerProps, "now" | "onOpen">) {
+  if (tabs === null) {
+    return link.state === "online" ? <p className="note">Loading…</p> : null;
+  }
+  if (tabs.length === 0) {
+    return <p className="note">No tabs are open. Tap + to open a folder.</p>;
+  }
+  return tabs.map((tab) => (
+    <TabRow key={tab.id} tab={tab} onOpen={() => onOpen(tab.id)} />
+  ));
 }
 
 function TabRow({ tab, onOpen }: { tab: RemoteTab; onOpen: () => void }) {
   const aside = [
     tab.branch,
-    tab.queued > 0 && `${tab.queued} waiting`,
+    tab.queued > 0 && `${tab.queued} queued`,
     tab.cost && formatCost(tab.cost),
   ];
   return (
@@ -112,27 +172,4 @@ const STATUS_WORDS: Readonly<Record<TabStatus, string>> = {
 
 function activityOf(tab: RemoteTab): string {
   return [STATUS_WORDS[tab.status], tab.activity].filter(Boolean).join(": ");
-}
-
-interface ForgetProps {
-  readonly computer: string;
-  readonly onCancel: () => void;
-  readonly onForget: () => void;
-}
-
-/** Asked twice: undoing it means getting a new code at the computer. */
-function Forget({ computer, onCancel, onForget }: ForgetProps) {
-  return (
-    <div className="card">
-      <p>Forget {computer}? To connect again you need a new code from it.</p>
-      <div className="choices">
-        <button type="button" onClick={onCancel}>
-          Cancel
-        </button>
-        <button type="button" className="danger" onClick={onForget}>
-          Forget
-        </button>
-      </div>
-    </div>
-  );
 }

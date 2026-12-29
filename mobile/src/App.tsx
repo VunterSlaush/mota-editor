@@ -9,6 +9,7 @@ import {
 import { ChatScreen } from "./ChatScreen";
 import { type Draft, EMPTY_DRAFT } from "./Composer";
 import type { Computers } from "./computers";
+import { FolderScreen } from "./FolderScreen";
 import { Fleet, type Followed } from "./fleet";
 import { HomeScreen } from "./HomeScreen";
 import { PairScreen } from "./PairScreen";
@@ -20,6 +21,10 @@ export function App({ computers }: { computers: Computers }) {
   const followed = useSyncExternalStore(fleet.subscribe, fleet.all);
   const [isReady, setIsReady] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
+  /** The computer whose folders are looked through. */
+  const [browsedId, setBrowsedId] = useState<string | null>(null);
+  const open = followed.find(({ now }) => openTabOf(now));
+  const isChatOpen = open !== undefined;
   // Half-written prompts, so that looking at another tab costs none.
   const drafts = useRef(new Map<string, Draft>());
 
@@ -32,6 +37,11 @@ export function App({ computers }: { computers: Computers }) {
     return () => document.removeEventListener("visibilitychange", onShown);
   }, [fleet]);
 
+  // The folder it was looking for is in a tab now.
+  useEffect(() => {
+    if (isChatOpen) setBrowsedId(null);
+  }, [isChatOpen]);
+
   if (!isReady) return null;
   if (isAdding || followed.length === 0) {
     return (
@@ -42,7 +52,6 @@ export function App({ computers }: { computers: Computers }) {
       />
     );
   }
-  const open = followed.find(({ now }) => openTabOf(now));
   if (open) {
     return (
       <OpenChat
@@ -52,10 +61,15 @@ export function App({ computers }: { computers: Computers }) {
       />
     );
   }
+  const browsed = followed.find(({ follower }) => follower.id === browsedId);
+  if (browsed) {
+    return <FolderScreen followed={browsed} onBack={() => setBrowsedId(null)} />;
+  }
   return (
     <HomeScreen
       followed={followed}
       onAdd={() => setIsAdding(true)}
+      onNewTab={setBrowsedId}
       onForget={(id) => void fleet.forget(id)}
     />
   );
@@ -93,6 +107,7 @@ function OpenChat({ followed: { follower, now }, drafts, isOneOfMany }: OpenChat
       sent={now.sent}
       library={canOpenFiles ? follower.library : null}
       takesFiles={now.accepts.includes("file")}
+      listsCommands={now.accepts.includes("commands")}
       draft={drafts.get(key) ?? EMPTY_DRAFT}
       onDraft={keepDraft}
       ask={follower.ask}

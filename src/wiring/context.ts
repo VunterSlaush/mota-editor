@@ -287,13 +287,23 @@ export function createAppContext(): AppContext {
   const respondLink = new RespondLink(store, agentGateway);
   const updateSettings = new UpdateSettings(store, workspaceStore);
   const listProjectFiles = new ListProjectFiles(store, projectFiles);
+  const listCommands = new ListCommands(store, commandCatalog);
   const remote = inTauri ? new TauriRemote() : new DemoRemote();
+  const openProject = new OpenProject(
+    store,
+    folderPicker,
+    workspaceStore,
+    agentGateway,
+    newId,
+    gitPort,
+  );
   const phoneActions = {
     sendPrompt,
     cancelTurn,
     respondPermission,
     respondQuestion,
     respondLink,
+    openProject,
   };
   return {
     store,
@@ -304,14 +314,7 @@ export function createAppContext(): AppContext {
       agentGateway,
       transcriptStore,
     ),
-    openProject: new OpenProject(
-      store,
-      folderPicker,
-      workspaceStore,
-      agentGateway,
-      newId,
-      gitPort,
-    ),
+    openProject,
     closeProject,
     quitApp: new QuitApp(store, windowPort),
     switchTab: new SwitchTab(store, workspaceStore),
@@ -365,7 +368,7 @@ export function createAppContext(): AppContext {
       workspaceStore,
       (tabId, prompt) => sendPrompt.execute(tabId, prompt),
     ),
-    listCommands: new ListCommands(store, commandCatalog),
+    listCommands,
     listSubagents,
     listProjectFiles,
     manageExtensions: new ManageExtensions(store, extensionHost, notifications),
@@ -385,7 +388,11 @@ export function createAppContext(): AppContext {
       store,
       remote,
       new RunPhoneCommand(store, phoneActions, remote),
-      new AnswerPhoneQuestion(store, listProjectFiles, remote),
+      new AnswerPhoneQuestion(
+        store,
+        { files: listProjectFiles, commands: listCommands },
+        remote,
+      ),
       updateSettings,
     ),
     providerProbe,

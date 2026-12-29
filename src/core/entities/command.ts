@@ -197,10 +197,10 @@ export function replaceCommand(text: string, token: string, name: string): strin
 }
 
 /** Commands whose names start with the typed prefix (case-insensitive). */
-export function filterCommands(
-  commands: readonly CommandInfo[],
+export function filterCommands<T extends Pick<CommandInfo, "name">>(
+  commands: readonly T[],
   typed: string,
-): CommandInfo[] {
+): T[] {
   const prefix = typed.toLowerCase();
   return commands.filter((c) => c.name.toLowerCase().startsWith(prefix));
 }

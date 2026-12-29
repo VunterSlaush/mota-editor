@@ -1,5 +1,5 @@
 import type { PairedPhone } from "../entities/pairedPhone";
-import type { ComputerMessage } from "../entities/remote";
+import type { ComputerMessage, RemoteFolder } from "../entities/remote";
 
 /** A code to scan. It works once, and only for as long as it says. */
 export interface PairingCode {
@@ -44,4 +44,9 @@ export interface RemotePort {
   /** Reads a file (base64) that has to be in the folder `within`, or
    *  anywhere when that is null. Rejects with a sentence for the user. */
   readFile(path: string, within: string | null): Promise<string>;
+  /** What is in a folder of this computer, or in the user's own for null.
+   *  Rejects with a sentence for the user. */
+  listFolder(path: string | null): Promise<RemoteFolder>;
+  /** Rejects with a sentence for the user, also when it is there already. */
+  createFolder(within: string, name: string): Promise<void>;
 }

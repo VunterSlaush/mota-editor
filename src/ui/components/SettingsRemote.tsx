@@ -35,10 +35,10 @@ export function SettingsRemote({ remote }: { remote: RemoteView }) {
       <h2 className="settings-section__title">Remote control</h2>
       <p className="settings-section__hint">
         See the tabs of this computer in the Mota Remote app on your phone, or in Mota on
-        another computer: read chats and files, send prompts, stop a turn, answer the
-        agent. Whoever uses a paired device can make an agent run commands here, so pair
-        only your own. It gets no terminal, no settings, and cannot lift a tab's
-        permission level.
+        another computer: open and create folders, read chats and files, send prompts,
+        stop a turn, answer the agent. Whoever uses a paired device can make an agent run
+        commands here, so pair only your own. It gets no terminal, no settings, and cannot
+        lift a tab's permission level.
       </p>
 
       <div className="settings-field">

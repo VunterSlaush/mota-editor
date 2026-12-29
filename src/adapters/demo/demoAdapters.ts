@@ -6,6 +6,7 @@ import type { SessionStats, TurnStat } from "../../core/entities/insights";
 import type { StdioServerSpec } from "../../core/entities/mcpServer";
 import type { PairedPhone } from "../../core/entities/pairedPhone";
 import type { ProviderId } from "../../core/entities/provider";
+import type { RemoteFolder } from "../../core/entities/remote";
 import type { SubagentInfo } from "../../core/entities/subagent";
 import type { ProvisionEntry } from "../../core/entities/worktree";
 import type { AgentCatalog } from "../../core/ports/agentCatalog";
@@ -1375,4 +1376,10 @@ export class DemoRemote implements RemotePort {
   async readFile(): Promise<string> {
     return btoa("# A file");
   }
+
+  async listFolder(): Promise<RemoteFolder> {
+    return { path: "/demo", folders: [], files: [] };
+  }
+
+  async createFolder(): Promise<void> {}
 }

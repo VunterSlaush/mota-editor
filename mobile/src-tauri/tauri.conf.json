@@ -14,7 +14,8 @@
       {
         "title": "Mota Remote",
         "width": 402,
-        "height": 874
+        "height": 874,
+        "disableInputAccessoryView": true
       }
     ],
     "security": {

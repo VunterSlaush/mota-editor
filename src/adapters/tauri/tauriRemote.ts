@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { PairedPhone } from "../../core/entities/pairedPhone";
-import type { ComputerMessage } from "../../core/entities/remote";
+import type { ComputerMessage, RemoteFolder } from "../../core/entities/remote";
 import type { PairingCode, RemoteEvents, RemotePort } from "../../core/ports/remotePort";
 
 type WireRemoteEvent =
@@ -66,6 +66,14 @@ export class TauriRemote implements RemotePort {
 
   readFile(path: string, within: string | null): Promise<string> {
     return invoke<string>("remote_read_file", { path, within });
+  }
+
+  listFolder(path: string | null): Promise<RemoteFolder> {
+    return invoke<RemoteFolder>("remote_list_folder", { path });
+  }
+
+  createFolder(within: string, name: string): Promise<void> {
+    return invoke("remote_create_folder", { within, name });
   }
 }
 

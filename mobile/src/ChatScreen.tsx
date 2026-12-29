@@ -1,11 +1,13 @@
-import { Files } from "@phosphor-icons/react";
+import { Files, NotePencil } from "@phosphor-icons/react";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { CLEAR_COMMAND } from "../../src/core/entities/command";
 import type {
   RemoteChat,
   RemoteQueuedPrompt,
   RemoteTab,
 } from "../../src/core/entities/remote";
 import { Composer, type Draft } from "./Composer";
+import { Confirm } from "./Confirm";
 import { chatItems, documentsIn } from "./chatItems";
 import { FileScreen } from "./FileScreen";
 import { FilesScreen } from "./FilesScreen";
@@ -14,6 +16,8 @@ import { LinkLine } from "./LinkLine";
 import type { Library } from "./library";
 import { MessageView, Steps } from "./MessageView";
 import type { LinkState, SentCommand } from "./phoneState";
+import { Suggester } from "./suggester";
+import { tapClosesKeyboard } from "./tapClosesKeyboard";
 import { useStickyEnd } from "./useStickyEnd";
 
 interface Props {
@@ -25,6 +29,7 @@ interface Props {
   /** To any tab. */
   readonly sent: readonly SentCommand[];
   readonly takesFiles: boolean;
+  readonly listsCommands: boolean;
   /** Null when the computer cannot be asked for files. */
   readonly library: Library | null;
   readonly draft: Draft;
@@ -89,13 +94,22 @@ function Chat(props: ChatProps) {
   const { tab, link, chat, ask, onBack, onOpenFile, onFindFile } = props;
   // The same list until it changes: a new one moves the chat to its end.
   const sent = useMemo(
-    () => props.sent.filter(({ command }) => command.tabId === tab.id),
+    () =>
+      props.sent.filter(({ command }) => "tabId" in command && command.tabId === tab.id),
     [props.sent, tab.id],
   );
   const isStopping = sent.some(
     ({ command, refused }) => command.type === "stop" && !refused,
   );
   const lines = useStickyEnd([chat, sent]);
+  const suggester = useSuggester(props);
+  const [isStartingOver, setIsStartingOver] = useState(false);
+  // Not while the agent works: the computer would do it when that is done.
+  const canStartOver = !tab.busy && Boolean(chat?.messages.length);
+  const sendPrompt = (text: string, files: readonly string[] = []) => {
+    lines.stickToEnd();
+    ask({ type: "send", tabId: tab.id, text, ...(files.length ? { files } : {}) });
+  };
   return (
     <main>
       <header data-color={tab.color}>
@@ -116,13 +130,36 @@ function Chat(props: ChatProps) {
             Stop
           </button>
         )}
+        {canStartOver && (
+          <button
+            type="button"
+            className="round"
+            aria-label="New chat"
+            aria-expanded={isStartingOver}
+            onClick={() => setIsStartingOver(!isStartingOver)}
+          >
+            <NotePencil size={20} />
+          </button>
+        )}
         {onOpenFile && (
           <button type="button" className="round" aria-label="Files" onClick={onFindFile}>
             <Files size={20} />
           </button>
         )}
       </header>
-      <div className="lines" {...lines.listProps}>
+      {canStartOver && isStartingOver && (
+        <Confirm
+          question="Start a new chat? This one stays in History on your computer."
+          yes="New chat"
+          look="primary"
+          onCancel={() => setIsStartingOver(false)}
+          onYes={() => {
+            setIsStartingOver(false);
+            sendPrompt(CLEAR_COMMAND);
+          }}
+        />
+      )}
+      <div className="lines" {...lines.listProps} {...tapClosesKeyboard}>
         <Messages
           tab={tab}
           chat={chat}
@@ -152,10 +189,8 @@ function Chat(props: ChatProps) {
       <Composer
         draft={props.draft}
         onDraft={props.onDraft}
-        onSend={(text, files) => {
-          lines.stickToEnd();
-          ask({ type: "send", tabId: tab.id, text, ...(files.length ? { files } : {}) });
-        }}
+        onSend={sendPrompt}
+        suggester={suggester}
         sendFile={
           props.takesFiles
             ? ({ name, data }) => ask({ type: "file", tabId: tab.id, name, data })
@@ -166,6 +201,15 @@ function Chat(props: ChatProps) {
       />
     </main>
   );
+}
+
+/** Null when the computer cannot be asked for files, or for anything. */
+function useSuggester({ tab, library, listsCommands }: Props): Suggester | null {
+  return useMemo(() => {
+    if (!library) return null;
+    const commands = listsCommands ? () => library.commands(tab.id) : null;
+    return new Suggester({ commands, find: (text) => library.find(tab.id, text) });
+  }, [tab.id, library, listsCommands]);
 }
 
 function Messages({

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { fileName, parentDir } from "../../src/ui/fileName";
 import type { Library } from "./library";
+import { tapClosesKeyboard } from "./tapClosesKeyboard";
 
 /** Long enough not to search for every letter. */
 const TYPING_PAUSE_MS = 150;
@@ -51,7 +52,7 @@ export function FilesScreen({ tabId, library, made, onOpenFile, onBack }: Props)
           onChange={(event) => setText(event.target.value)}
         />
       </header>
-      <div className="tabs">
+      <div className="tabs" {...tapClosesKeyboard}>
         {first.length > 0 && <p className="note">Made in this chat</p>}
         <FileButtons paths={first} onOpen={onOpenFile} />
         {first.length > 0 && others.length > 0 && <p className="note">In the project</p>}

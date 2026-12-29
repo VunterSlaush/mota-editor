@@ -1,4 +1,5 @@
 import { landsInBypass } from "../entities/approval";
+import type { CommandInfo } from "../entities/command";
 import { isDocument } from "../entities/document";
 import type {
   ApprovalOption,
@@ -10,6 +11,7 @@ import type {
 import type {
   ChatChange,
   GuardedWork,
+  RemoteCommand,
   RemoteMessage,
   RemoteQueuedPrompt,
   RemoteTab,
@@ -19,6 +21,9 @@ import { runRow } from "./runsOverview";
 
 /** Longer than anyone reads on a phone, and short enough to send again. */
 export const LONGEST_TEXT = 20_000;
+
+/** What an agent's skills say of themselves can fill a page each. */
+const LONGEST_DESCRIPTION = 160;
 
 /** The tabs as a phone lists them, in the order the computer shows them. */
 export function remoteTabs(tabs: readonly TabState[]): RemoteTab[] {
@@ -71,6 +76,17 @@ export function remoteQueue(queued: readonly QueuedPrompt[]): RemoteQueuedPrompt
     text: shortened(prompt),
     ...(attachments.length > 0 ? { files: attachments.map(nameOf) } : {}),
   }));
+}
+
+export function remoteCommands(commands: readonly CommandInfo[]): RemoteCommand[] {
+  return commands.map(({ name, description }) => {
+    const line = description.replace(/\s+/g, " ").trim();
+    const isLong = line.length > LONGEST_DESCRIPTION;
+    return {
+      name,
+      description: isLong ? `${line.slice(0, LONGEST_DESCRIPTION)}…` : line,
+    };
+  });
 }
 
 /**

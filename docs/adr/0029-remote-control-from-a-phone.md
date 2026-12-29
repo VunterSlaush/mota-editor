@@ -48,12 +48,13 @@ the phone. From then on the phone's own key is what lets it in. A phone
 follows every computer it is paired with, and so can another computer
 (ADR-0031).
 
-**What a phone may do is a list, and it is short:** read tabs and chats,
-send, stop, answer approvals, questions, plans and links, and open the
-project's files (ADR-0030). It gets no terminal, no settings, no MCP headers,
-and cannot change a tab's permission level. Remote control is off until it is
-turned on, says so on screen while it is on, and a phone can be removed at any
-time.
+**What a phone may do is a list, and it is short:** read tabs and chats, send,
+stop, start a new chat in a tab, open a folder in a new one, answer approvals,
+questions, plans and links, and look through the project's files and the
+computer's folders (ADR-0030). It gets no terminal, no settings, no MCP
+headers, and cannot change a tab's permission level. Remote control is off
+until it is turned on, says so on screen while it is on, and a phone can be
+removed at any time.
 
 ## How it is put together
 
@@ -62,12 +63,12 @@ time.
 | What the two ends say | `src/core/entities/remote.ts` | The wire format. The phone app imports it. |
 | What a phone sees | `usecases/remoteView.ts` | Tabs in the computer's order, chats without tool output, and the prompts queued behind the turn |
 | What a phone may do | `usecases/phoneCommand.ts` | Each command is checked against live state, and refused with a reason |
-| What a phone may look at | `usecases/phoneQuestion.ts` | Files of the project, and those the agent pointed to (ADR-0030) |
+| What a phone may look at | `usecases/phoneQuestion.ts` | Files of the project, and those the agent pointed to (ADR-0030); the commands of a tab; the names of folders |
 | One connected phone | `usecases/phoneSession.ts` | What it has been told, and what comes next |
 | Who is connected | `usecases/remoteControl.ts` | On and off, pairing, a command carried out once |
 | The network | `src-tauri/src/remote_session.rs` | Passes messages on unread, keeps the key and the list of phones |
 
-Seven choices in there are worth knowing:
+Eight choices in there are worth knowing:
 
 - **Updates follow the link, not a clock.** The next one is sent when the
   one before was taken, and holds everything that changed since. A slow link
@@ -86,6 +87,9 @@ Seven choices in there are worth knowing:
   again by itself when the link breaks. The computer writes it to the temp
   folder, where pasted images go too, so agents get a path as always. The
   phone shrinks pictures first, and 10 MB is the limit.
+- **A new chat is the prompt `/clear`**, not a command of its own. It keeps the
+  tab's settings, where the button on the computer goes back to the defaults:
+  those may include a permission level the tab does not have.
 - **The computer says what it can be asked**, so that a newer phone does not
   offer what an older computer would ignore.
 - **A development build keeps its own key**, because it may run beside the
@@ -129,10 +133,11 @@ Each ends with something that can be tried.
    panel with the QR code and the paired phones. Still to do: check it on
    Windows with the window minimised for ten minutes.
 3. **The phone app.** Built: tabs, live chat, send and stop, approvals,
-   questions, plans, links, pictures or files with a prompt, and opening the
-   project's files. A link opens in the phone's browser, unless its page is on
-   the computer or its sign-in ends there (`localhost`): that one can only be
-   declined.
+   questions, plans, links, pictures or files with a prompt, opening the
+   project's files, new chats, new tabs, new folders, and a menu of commands
+   (`/`) and files (`@`). A link opens in the phone's browser, unless its page
+   is on the computer or its sign-in ends there (`localhost`): that one can
+   only be declined.
 4. **Links that fail.** Every row of the table above, each with a test.
 5. **Later.** Notifications while the phone app is closed, other users.
 

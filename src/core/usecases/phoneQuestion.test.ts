@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import type { CommandInfo } from "../entities/command";
 import { assistantMessage, toolCallMessage, userMessage } from "../entities/message";
 import { newProject } from "../entities/project";
+import type { RemoteFolder } from "../entities/remote";
 import { defaultSettings, projectDefaults } from "../state/appState";
 import { Store } from "../state/store";
 import { AnswerPhoneQuestion } from "./phoneQuestion";
@@ -8,6 +10,7 @@ import { AnswerPhoneQuestion } from "./phoneQuestion";
 /** A disk that says what was asked of it. */
 class FakeDisk {
   readonly read: [string, string | null][] = [];
+  readonly listed: (string | null)[] = [];
   problem: string | null = null;
 
   async readFile(path: string, within: string | null) {
@@ -15,8 +18,18 @@ class FakeDisk {
     if (this.problem) throw this.problem;
     return "aGk=";
   }
+
+  async listFolder(path: string | null): Promise<RemoteFolder> {
+    this.listed.push(path);
+    if (path === this.problem) throw `${path} is gone.`;
+    return { path: path ?? "/Users/me", folders: [], files: [] };
+  }
 }
 
+const COMMANDS: readonly CommandInfo[] = [
+  { name: "/clear", description: "Start a new chat", source: "builtin" },
+  { name: "/ship", description: `Ships.\n\n${"And more. ".repeat(50)}`, source: "user" },
+];
 const FILES = ["README.md", "docs/deck.html", "src/deck.ts", "src/main.ts"];
 
 describe("AnswerPhoneQuestion", () => {
@@ -31,7 +44,10 @@ describe("AnswerPhoneQuestion", () => {
     disk = new FakeDisk();
     questions = new AnswerPhoneQuestion(
       store,
-      { execute: async (tabId) => (tabId === "t1" ? FILES : []) },
+      {
+        files: { execute: async (tabId) => (tabId === "t1" ? FILES : []) },
+        commands: { execute: async (tabId) => (tabId === "t1" ? [...COMMANDS] : []) },
+      },
       disk,
     );
   });
@@ -100,5 +116,46 @@ describe("AnswerPhoneQuestion", () => {
     expect(await find("")).toMatchObject({
       paths: ["README.md", "docs/deck.html", "src/deck.ts", "src/main.ts"],
     });
+  });
+
+  describe("looking through folders", () => {
+    const look = (path: string | null) =>
+      questions.answer({ type: "folder", id: "q1", path });
+
+    it("shows the one it is asked for", async () => {
+      const folder = { path: "/work", folders: [], files: [] };
+      expect(await look("/work")).toEqual({ type: "folder", id: "q1", folder });
+    });
+
+    it("begins where the projects are", async () => {
+      expect(await look(null)).toMatchObject({ folder: { path: "/work" } });
+    });
+
+    it("begins at home when that is gone, or nothing is open", async () => {
+      disk.problem = "/work";
+      expect(await look(null)).toMatchObject({ folder: { path: "/Users/me" } });
+      store.dispatch({ type: "tab/closed", tabId: "t1" });
+      expect(await look(null)).toMatchObject({ folder: { path: "/Users/me" } });
+      expect(disk.listed).toEqual(["/work", null, null]);
+    });
+
+    it("says why it could not", async () => {
+      disk.problem = "/old";
+      expect(await look("/old")).toEqual({
+        type: "folder",
+        id: "q1",
+        refused: "/old is gone.",
+      });
+    });
+  });
+
+  it("lists the commands, each with a line about it that fits a phone", async () => {
+    const answer = await questions.answer({ type: "commands", id: "q1", tabId: "t1" });
+    if (answer.type !== "commands") throw new Error(answer.type);
+    const [clear, ship] = answer.commands;
+    expect(answer).toMatchObject({ id: "q1" });
+    expect(clear).toEqual({ name: "/clear", description: "Start a new chat" });
+    expect(ship.description).toMatch(/^Ships\. And more\. .*…$/);
+    expect(ship.description.length).toBeLessThan(200);
   });
 });

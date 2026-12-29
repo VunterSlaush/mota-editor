@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { PermissionPolicy } from "../entities/agentSettings";
 import { approvalMessage, linkMessage, questionMessage } from "../entities/message";
 import { newProject } from "../entities/project";
-import type { PhoneCommand } from "../entities/remote";
+import type { PhoneCommand, RemoteFolder } from "../entities/remote";
 import { defaultSettings, projectDefaults } from "../state/appState";
 import { Store } from "../state/store";
 import { type PhoneActions, RunPhoneCommand } from "./phoneCommand";
@@ -17,6 +17,7 @@ class RecordingActions implements PhoneActions {
   readonly respondPermission = this.recorder("approve");
   readonly respondQuestion = this.recorder("reply");
   readonly respondLink = this.recorder("link");
+  readonly openProject = { open: this.recorder("openProject").execute };
 
   private recorder(name: string) {
     return {
@@ -31,6 +32,7 @@ class RecordingActions implements PhoneActions {
 /** Keeps files where a test can look, and fails when told to. */
 class FakeFiles {
   readonly saved: string[][] = [];
+  readonly created: string[] = [];
   failing = false;
 
   async saveFile(name: string, data: string): Promise<string> {
@@ -39,6 +41,16 @@ class FakeFiles {
     if (this.failing) throw new Error("No space left on device");
     this.saved.push([name, data]);
     return `/tmp/${name}`;
+  }
+
+  async createFolder(within: string, name: string): Promise<void> {
+    if (name === "taken") throw "There is already a “taken” here.";
+    this.created.push(`${within}/${name}`);
+  }
+
+  async listFolder(path: string | null): Promise<RemoteFolder> {
+    if (path === "/gone") throw "/gone is not there any more.";
+    return { path: path ?? "/", folders: [], files: [] };
   }
 }
 
@@ -64,7 +76,7 @@ describe("RunPhoneCommand", () => {
     commands = new RunPhoneCommand(store, actions, files);
   });
 
-  const send = (text: string): PhoneCommand => ({
+  const send = (text: string): Extract<PhoneCommand, { type: "send" }> => ({
     type: "send",
     id: "c1",
     tabId: "t1",
@@ -135,6 +147,24 @@ describe("RunPhoneCommand", () => {
       await commands.execute({ type: "stop", id: "c1", tabId: "t1" }),
     ).toBeUndefined();
     expect(actions.calls).toEqual([["stop", "t1"]]);
+  });
+
+  it("opens a folder as a tab, if it is there", async () => {
+    const open = (path: string) =>
+      commands.execute({ type: "openProject", id: "c1", path });
+    expect(await open("/work/site")).toBeUndefined();
+    expect(await open("/gone")).toBe("/gone is not there any more.");
+    expect(actions.calls).toEqual([["openProject", "/work/site"]]);
+    actions.failing = true;
+    expect(await open("/work/site")).toMatch(/could not be opened/);
+  });
+
+  it("creates a folder, or passes on why it cannot", async () => {
+    const create = (name: string) =>
+      commands.execute({ type: "createFolder", id: "c1", within: "/work", name });
+    expect(await create("site")).toBeUndefined();
+    expect(await create("taken")).toBe("There is already a “taken” here.");
+    expect(files.created).toEqual(["/work/site"]);
   });
 
   it("says so when the tab has been closed", async () => {

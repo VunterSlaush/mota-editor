@@ -58,7 +58,8 @@ main {
 
 /* Only the lists move under a finger. */
 .lines,
-.tabs {
+.tabs,
+.suggestions {
   position: relative;
   overscroll-behavior: contain;
   touch-action: pan-y;
@@ -66,7 +67,8 @@ main {
 
 /* Always a pixel too long: a list with nothing to scroll hands the drag on. */
 .lines::before,
-.tabs::before {
+.tabs::before,
+.suggestions::before {
   content: "";
   position: absolute;
   top: 0;
@@ -238,6 +240,10 @@ header {
   display: grid;
 }
 
+.who > * {
+  min-width: 0;
+}
+
 .who strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -272,6 +278,14 @@ header {
   background: var(--success);
 }
 
+.link-line--waiting {
+  color: var(--warning);
+}
+
+.link-line--waiting .dot {
+  background: var(--warning);
+}
+
 .link-line--offline .dot,
 .link-line--refused .dot {
   background: var(--error);
@@ -288,14 +302,14 @@ header {
   padding: 12px 12px 24px;
 }
 
+/* One panel for each computer, with its tabs as the rows of it. */
 .computer {
   flex: none;
   display: grid;
-  gap: 8px;
-}
-
-.computer + .computer {
-  margin-top: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-raised);
 }
 
 .computer > * {
@@ -305,8 +319,79 @@ header {
 .computer__name {
   display: flex;
   align-items: center;
+  padding-right: 6px;
+}
+
+.computer__fold {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 8px 4px 8px 13px;
+  border: none;
+  background: none;
+  text-align: left;
+}
+
+.computer__fold svg {
+  flex: none;
+  color: var(--text-dim);
+  transition: transform 0.15s;
+}
+
+.computer__fold[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+/* Why it cannot be reached is worth reading to the end. */
+.computer .link-line span:last-child {
+  white-space: normal;
+}
+
+.computer .tab,
+.computer .note,
+.computer .card {
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.computer .tab {
+  position: relative;
+  padding-left: 16px;
+}
+
+.computer .tab::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--mark, transparent);
+}
+
+.computer__fold:active,
+.computer .tab:active {
+  background: var(--bg-input);
+}
+
+/* What was last heard of it, which may no longer be so. */
+.computer--offline .tab,
+.computer--refused .tab {
+  opacity: 0.55;
+}
+
+.computer .note {
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.add-computer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding-left: 4px;
 }
 
 .tab {
@@ -683,6 +768,11 @@ header {
   min-width: 0;
 }
 
+header + .card {
+  flex: none;
+  margin: 12px 16px 0;
+}
+
 .card p {
   margin: 0;
   line-height: 1.4;
@@ -1000,6 +1090,76 @@ header {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.path {
+  overflow: hidden;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* There to recognise the folder by, not to open. */
+.folder-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 16px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.folder-file svg {
+  flex: none;
+}
+
+.open-folder {
+  flex: none;
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.open-folder button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Between the chat and the keyboard, so never more than part of what is left. */
+.suggestions {
+  max-height: calc(var(--visible-height) * 0.35);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+}
+
+.suggestions button {
+  display: block;
+  width: 100%;
+  padding: 8px 14px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestions button + button {
+  border-top: 1px solid var(--border);
+}
+
+.suggestions small {
+  display: block;
+  overflow: hidden;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
 }
 
 .files {

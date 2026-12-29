@@ -62,6 +62,22 @@ export interface RemoteQueuedPrompt {
   readonly files?: readonly string[];
 }
 
+/** A slash command that a prompt in this tab may begin with. */
+export interface RemoteCommand {
+  readonly name: string;
+  readonly description: string;
+}
+
+/** A folder of the computer, for a phone that is choosing one to open. */
+export interface RemoteFolder {
+  /** On Windows "" stands for all the drives. */
+  readonly path: string;
+  /** The folder it is in. Left out at the top. */
+  readonly parent?: string;
+  readonly folders: readonly { readonly name: string; readonly path: string }[];
+  readonly files: readonly string[];
+}
+
 export interface GuardedWork {
   readonly content: readonly ToolCallContent[];
   readonly paths: readonly string[];
@@ -94,7 +110,13 @@ export type ComputerMessage =
     }
   | ChatUpdate
   /** What came of a command. No `refused` means it was carried out. */
-  | { readonly type: "answer"; readonly id: string; readonly refused?: string }
+  | {
+      readonly type: "answer";
+      readonly id: string;
+      readonly refused?: string;
+      /** The tab a folder was opened in. */
+      readonly tabId?: string;
+    }
   /** The answer to `open`: the file in base64, or why not. */
   | {
       readonly type: "file";
@@ -103,7 +125,20 @@ export type ComputerMessage =
       readonly refused?: string;
     }
   /** The answer to `find`. */
-  | { readonly type: "found"; readonly id: string; readonly paths: readonly string[] };
+  | { readonly type: "found"; readonly id: string; readonly paths: readonly string[] }
+  /** The answer to `commands`. */
+  | {
+      readonly type: "commands";
+      readonly id: string;
+      readonly commands: readonly RemoteCommand[];
+    }
+  /** The answer to `folder`, or why not. */
+  | {
+      readonly type: "folder";
+      readonly id: string;
+      readonly folder?: RemoteFolder;
+      readonly refused?: string;
+    };
 
 /**
  * What a phone may ask for. The list is the permission: anything that is
@@ -151,6 +186,15 @@ export type PhoneCommand =
       readonly tabId: string;
       readonly requestId: string;
       readonly action: "accept" | "decline";
+    }
+  /** Opens a folder in a tab of its own, or goes to the tab it has. */
+  | { readonly type: "openProject"; readonly id: string; readonly path: string }
+  | {
+      readonly type: "createFolder";
+      readonly id: string;
+      /** The folder to create it in. */
+      readonly within: string;
+      readonly name: string;
     };
 
 /**
@@ -171,6 +215,13 @@ export type PhoneQuestion =
       readonly tabId: string;
       /** Part of a file's name. "" for all of them. */
       readonly text: string;
+    }
+  | { readonly type: "commands"; readonly id: string; readonly tabId: string }
+  | {
+      readonly type: "folder";
+      readonly id: string;
+      /** Null for wherever the computer would begin. */
+      readonly path: string | null;
     };
 
 export type PhoneRequest = (PhoneCommand | PhoneQuestion)["type"];
@@ -184,6 +235,10 @@ export const PHONE_REQUESTS: readonly PhoneRequest[] = [
   "link",
   "open",
   "find",
+  "commands",
+  "folder",
+  "openProject",
+  "createFolder",
 ];
 
 export type PhoneMessage =
@@ -191,6 +246,12 @@ export type PhoneMessage =
   | { readonly type: "watch"; readonly tabId: string | null }
   | PhoneCommand
   | PhoneQuestion;
+
+const QUESTIONS: readonly PhoneRequest[] = ["open", "find", "commands", "folder"];
+
+export function isQuestion(asked: PhoneCommand | PhoneQuestion): asked is PhoneQuestion {
+  return QUESTIONS.includes(asked.type);
+}
 
 /**
  * Reads what came off the wire, or null for anything that is not a message
@@ -204,7 +265,19 @@ export function phoneMessage(raw: unknown): PhoneMessage | null {
   if (type === "watch") {
     return tabId === null || isText(tabId) ? { type, tabId } : null;
   }
-  if (!isText(id) || !isText(tabId)) return null;
+  if (!isText(id)) return null;
+  if (type === "folder") {
+    const { path } = from;
+    return path === null || typeof path === "string" ? { type, id, path } : null;
+  }
+  if (type === "openProject") {
+    return isText(from.path) ? { type, id, path: from.path } : null;
+  }
+  if (type === "createFolder") {
+    const { within, name } = from;
+    return isText(within) && isText(name) ? { type, id, within, name } : null;
+  }
+  if (!isText(tabId)) return null;
   if (type === "send") return prompt(id, tabId, from);
   if (type === "file") {
     const { name, data } = from;
@@ -216,7 +289,7 @@ export function phoneMessage(raw: unknown): PhoneMessage | null {
   if (type === "find") {
     return typeof from.text === "string" ? { type, id, tabId, text: from.text } : null;
   }
-  if (type === "stop") return { type, id, tabId };
+  if (type === "stop" || type === "commands") return { type, id, tabId };
   if (!isText(requestId)) return null;
   const card = { id, tabId, requestId };
   if (type === "approve") {

@@ -72,6 +72,12 @@ export function projectNameFromPath(path: string): string {
   return segments[segments.length - 1] || trimmed;
 }
 
+/** The folder a project's folder is in, or null when there is none. */
+export function folderAround(path: string): string | null {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return cut > 0 ? path.slice(0, cut) : null;
+}
+
 /**
  * Longer than the strip could ever show — it ellipsises well before this.
  * A guard on what reaches the workspace file, not a limit the user feels.

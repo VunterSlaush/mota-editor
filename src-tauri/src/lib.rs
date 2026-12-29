@@ -18,6 +18,7 @@ mod history_file;
 mod mcp_probe;
 mod other_computers;
 mod phone_files;
+mod phone_folders;
 mod project_files;
 mod provider_probe;
 mod remote_book;
@@ -180,6 +181,8 @@ pub fn run() {
             remote_session::remote_send,
             remote_session::remote_save_file,
             remote_session::remote_read_file,
+            remote_session::remote_list_folder,
+            remote_session::remote_create_folder,
             other_computers::open_other_computers,
             remote_view::commands::computers_known,
             remote_view::commands::computers_pair,

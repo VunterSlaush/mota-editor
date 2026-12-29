@@ -11,9 +11,9 @@ import { detectWorktreeOf } from "./worktrees";
 export type IdGenerator = () => string;
 
 /**
- * Use case — let the user pick a folder and open it as a new project
- * tab, warming its agent session immediately. Opening an already-open
- * folder activates its existing tab instead.
+ * Use case — open a folder as a new project tab, warming its agent session
+ * immediately. Opening an already-open folder activates its existing tab
+ * instead.
  */
 export class OpenProject {
   constructor(
@@ -27,8 +27,11 @@ export class OpenProject {
 
   async execute(): Promise<void> {
     const path = await this.folderPicker.pickFolder();
-    if (!path) return;
+    if (path) await this.open(path);
+  }
 
+  /** For a phone, which has no use for this computer's folder dialog. */
+  async open(path: string): Promise<void> {
     // A picked folder may itself be a linked worktree — mark it so the
     // tab's icon tells the truth however the folder was opened.
     const worktreeOf = await detectWorktreeOf(this.git, path);

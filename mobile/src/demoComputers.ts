@@ -1,13 +1,19 @@
+import { BUILTIN_COMMANDS, CLEAR_COMMAND } from "../../src/core/entities/command";
 import {
   approvalMessage,
   assistantMessage,
+  infoMessage,
   linkMessage,
   questionMessage,
   toolCallMessage,
   userMessage,
 } from "../../src/core/entities/message";
-import { newProject } from "../../src/core/entities/project";
-import type { ComputerMessage, PhoneMessage } from "../../src/core/entities/remote";
+import { folderAround, newProject } from "../../src/core/entities/project";
+import type {
+  ComputerMessage,
+  PhoneMessage,
+  RemoteFolder,
+} from "../../src/core/entities/remote";
 import type { RemoteEvents, RemotePort } from "../../src/core/ports/remotePort";
 import { defaultSettings, projectDefaults, tabById } from "../../src/core/state/appState";
 import { Store } from "../../src/core/state/store";
@@ -107,8 +113,11 @@ class DemoDesk {
     fillWithTabs(this.store);
     const port = this.port();
     const commands = new RunPhoneCommand(this.store, demoAgent(this.store), port);
-    const files = { execute: async () => Object.keys(DEMO_FILES) };
-    const questions = new AnswerPhoneQuestion(this.store, files, port);
+    const lists = {
+      files: { execute: async () => Object.keys(DEMO_FILES) },
+      commands: { execute: async () => [...BUILTIN_COMMANDS.claude] },
+    };
+    const questions = new AnswerPhoneQuestion(this.store, lists, port);
     void new RemoteControl(this.store, port, commands, questions, {
       execute: async () => undefined,
     }).turnOn();
@@ -173,8 +182,36 @@ class DemoDesk {
         if (content === undefined) throw `${path} is not in this project.`;
         return btoa(String.fromCharCode(...new TextEncoder().encode(content)));
       },
+      listFolder: async (path) => {
+        await pause(150);
+        return demoFolder(path ?? "/home/me");
+      },
+      createFolder: async (within, name) => {
+        await pause(400);
+        const path = `${within}/${name}`;
+        if (DEMO_FOLDERS.includes(path)) throw `There is already a “${name}” here.`;
+        DEMO_FOLDERS.push(path);
+      },
     };
   }
+}
+
+const DEMO_FOLDERS = ["/home", "/home/me", "/work", "/work/shop", "/work/bakery"];
+
+function demoFolder(path: string): RemoteFolder {
+  if (path === "/home/me") throw "Mota may not look in /home/me.";
+  const inside = path === "/" ? "/" : `${path}/`;
+  const isInside = (one: string) =>
+    one.startsWith(inside) && !one.slice(inside.length).includes("/");
+  return {
+    path,
+    ...(path === "/" ? {} : { parent: folderAround(path) ?? "/" }),
+    folders: DEMO_FOLDERS.filter(isInside).map((one) => ({
+      path: one,
+      name: one.slice(inside.length),
+    })),
+    files: path === "/work" ? ["notes.txt"] : [],
+  };
 }
 
 /** Through JSON and back, so that nothing works here only for being the
@@ -310,6 +347,12 @@ function demoAgent(store: Store): PhoneActions {
     await sendNext(tabId);
   };
   const send = async (tabId: string, prompt: string, attachments: readonly string[]) => {
+    if (prompt === CLEAR_COMMAND) {
+      store.dispatch({ type: "chat/cleared", tabId });
+      const message = infoMessage("New chat. The previous one is saved in History.");
+      store.dispatch({ type: "chat/messageAppended", tabId, message });
+      return;
+    }
     store.dispatch({
       type: "chat/messageAppended",
       tabId,
@@ -341,6 +384,12 @@ function demoAgent(store: Store): PhoneActions {
       execute: async (tabId, requestId, answers) => {
         store.dispatch({ type: "chat/questionAnswered", tabId, requestId, answers });
         await reply(tabId, Object.values(answers).join(", ") || "nothing");
+      },
+    },
+    openProject: {
+      open: async (path) => {
+        const project = newProject(path, path, projectDefaults(defaultSettings));
+        store.dispatch({ type: "tab/opened", project });
       },
     },
     respondLink: {

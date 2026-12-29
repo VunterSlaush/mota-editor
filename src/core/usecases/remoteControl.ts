@@ -1,6 +1,7 @@
 import type { PairedPhone } from "../entities/pairedPhone";
 import {
   type ComputerMessage,
+  isQuestion,
   type PhoneCommand,
   type PhoneMessage,
   phoneMessage,
@@ -153,11 +154,17 @@ export class RemoteControl {
     phoneId: string,
     asked: Exclude<PhoneMessage, { type: "watch" }>,
   ): Promise<ComputerMessage> {
-    if (asked.type === "open" || asked.type === "find") {
-      return this.questions.answer(asked);
-    }
+    if (isQuestion(asked)) return this.questions.answer(asked);
     const refused = await this.outcomeOf(phoneId, asked);
-    return { type: "answer", id: asked.id, ...(refused ? { refused } : {}) };
+    if (refused) return { type: "answer", id: asked.id, refused };
+    const tabId = asked.type === "openProject" ? this.tabOn(asked.path) : undefined;
+    return { type: "answer", id: asked.id, ...(tabId ? { tabId } : {}) };
+  }
+
+  private tabOn(path: string): string | undefined {
+    const { tabs } = this.store.getState();
+    return tabs.find(({ project }) => project.path === path && !project.subtask)?.project
+      .id;
   }
 
   private outcomeOf(phoneId: string, command: PhoneCommand): Promise<string | undefined> {

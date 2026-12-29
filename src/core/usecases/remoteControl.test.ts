@@ -49,6 +49,10 @@ class FakeRemote implements RemotePort {
   async readFile() {
     return "";
   }
+  async createFolder() {}
+  async listFolder() {
+    return { path: "/", folders: [], files: [] };
+  }
 
   answers() {
     return this.sent.filter((message) => message.type === "answer");
@@ -217,6 +221,13 @@ describe("RemoteControl", () => {
       await settled();
       expect(commands.ran).toEqual([SEND]);
       expect(port.answers()).toEqual([{ type: "answer", id: "c1" }]);
+    });
+
+    it("is told which tab a folder was opened in", async () => {
+      const open = { type: "openProject", id: "c1", path: "/work/shop" };
+      port.events?.received("p1", open);
+      await settled();
+      expect(port.answers()).toEqual([{ type: "answer", id: "c1", tabId: "t1" }]);
     });
 
     it("has its question answered, each time it asks", async () => {

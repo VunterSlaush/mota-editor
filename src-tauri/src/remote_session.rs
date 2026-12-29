@@ -23,7 +23,7 @@ use tokio::time::timeout;
 
 use crate::commands::run_blocking;
 use crate::remote_book::{PairedPhone, RemoteBook};
-use crate::{phone_files, runner};
+use crate::{phone_files, phone_folders, runner};
 
 /// One topic for every phone, with its id as discriminator.
 const REMOTE_EVENT: &str = "remote-event";
@@ -380,6 +380,16 @@ pub async fn remote_save_file(name: String, data: String) -> Result<String, Stri
 #[tauri::command]
 pub async fn remote_read_file(path: String, within: Option<String>) -> Result<String, String> {
     run_blocking(move || phone_files::read(&path, within.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn remote_list_folder(path: Option<String>) -> Result<phone_folders::Folder, String> {
+    run_blocking(move || phone_folders::list(path.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn remote_create_folder(within: String, name: String) -> Result<(), String> {
+    run_blocking(move || phone_folders::create(within.as_ref(), &name)).await
 }
 
 #[cfg(test)]

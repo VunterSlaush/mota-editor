@@ -8,6 +8,8 @@ import {
 } from "react";
 import { type FileToSend, fileToSend } from "./fileToSend";
 import type { SentCommand } from "./phoneState";
+import type { Suggester, Suggestion } from "./suggester";
+import { useSuggestions } from "./useSuggestions";
 
 /** A file already on its way to the computer, by the id it was sent under. */
 export interface DraftFile {
@@ -30,19 +32,22 @@ interface Props {
   readonly onSend: (text: string, files: readonly string[]) => void;
   /** Sends a file ahead and names it. Null when the computer takes none. */
   readonly sendFile: ((file: FileToSend) => string) | null;
+  /** Null when there is nothing to finish a word with. */
+  readonly suggester: Suggester | null;
   readonly sent: readonly SentCommand[];
   /** The reason a file was refused needs no more showing. */
   readonly onRefusalRead: (id: string) => void;
 }
 
 export function Composer(props: Props) {
-  const { onDraft, onSend, sendFile, sent, onRefusalRead } = props;
+  const { onDraft, onSend, sendFile, suggester, sent, onRefusalRead } = props;
   const [draft, setDraft] = useState(props.draft);
   const [isChoosing, setIsChoosing] = useState(false);
   const [note, setNote] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const { text, files } = draft;
+  const suggestions = useSuggestions(suggester, text);
 
   useEffect(() => {
     onDraft(draft);
@@ -80,12 +85,25 @@ export function Composer(props: Props) {
     void attach(pasted);
   };
 
+  const write = (words: string) => {
+    setDraft((now) => ({ ...now, text: words }));
+    box.current?.focus();
+  };
+  /** What the user would type to be offered something. */
+  const begin = (sign: "/" | "@") => {
+    setIsChoosing(false);
+    write(text === "" || /\s$/.test(text) ? text + sign : `${text} ${sign}`);
+  };
+
   const sendOnEnter = (event: KeyboardEvent) => {
     // Enter also picks a suggestion where a language is typed with them.
     const isEnter = event.key === "Enter" && !event.shiftKey;
     if (!isEnter || event.nativeEvent.isComposing || !hasRealKeyboard()) return;
     event.preventDefault();
-    send();
+    const [best] = suggestions;
+    const isFinished = !best || best.text.trim() === text.trim();
+    if (isFinished) send();
+    else write(best.text);
   };
 
   const refusalOf = (id: string) => sent.find((one) => one.command.id === id)?.refused;
@@ -133,7 +151,20 @@ export function Composer(props: Props) {
           <button type="button" onClick={() => void paste()}>
             Paste picture
           </button>
+          {suggester?.hasCommands && (
+            <button type="button" onClick={() => begin("/")}>
+              / Command
+            </button>
+          )}
+          {suggester && (
+            <button type="button" onClick={() => begin("@")}>
+              @ Project file
+            </button>
+          )}
         </div>
+      )}
+      {suggestions.length > 0 && (
+        <Suggestions suggestions={suggestions} onTake={({ text }) => write(text)} />
       )}
       <div className="composer__line">
         {sendFile && (
@@ -176,6 +207,24 @@ export function Composer(props: Props) {
         </button>
       </div>
     </form>
+  );
+}
+
+interface SuggestionsProps {
+  readonly suggestions: readonly Suggestion[];
+  readonly onTake: (suggestion: Suggestion) => void;
+}
+
+function Suggestions({ suggestions, onTake }: SuggestionsProps) {
+  return (
+    <div className="suggestions">
+      {suggestions.map((one) => (
+        <button type="button" key={one.text} onClick={() => onTake(one)}>
+          {one.name}
+          <small>{one.about}</small>
+        </button>
+      ))}
+    </div>
   );
 }
 

@@ -65,6 +65,21 @@ before it opens.
 **Three ways in.** A button under the steps in which the agent wrote the file,
 the file's name in what the agent says, and a search of the project.
 
+**A phone can look through all folders, and open any of them as a tab.** It
+begins where the projects are and sees names, not contents, and nothing
+hidden. A tab it opens gets the user's defaults, as one opened on the computer
+does. This is wider than the rule for files, and on purpose: a project is
+anywhere, and the folder dialog of the computer is no use to somebody who is
+not there. It gives a paired phone nothing new, because an agent it can prompt
+could list and read the same. The rule for files keeps a mistake small; what
+keeps a stranger out is pairing.
+
+**It can create a folder there too**, for a project that does not exist yet.
+One empty folder with a plain name, in the folder it is looking at. It cannot
+replace, rename or delete anything, and a name that is a path is refused. This
+is a command and not a question, so one asked for again after a break is not
+created twice.
+
 ## Consequences
 
 - No new dependency. The desktop's markdown renderer is used as it is.
@@ -80,6 +95,9 @@ the file's name in what the agent says, and a search of the project.
   shown (ADR-0031).
 - "Save Image" in the share sheet closes an app that has not said why it wants
   to, hence the line in `Info.ios.plist`.
+- A Mac asks its user before an app looks in Documents, Downloads, the desktop
+  or another disk for the first time. Until somebody answers at the computer
+  the phone waits, and says what it may be waiting for.
 - Files are fetched whole, each time. Fine for documents; a video is not.
 
 ## Alternatives considered

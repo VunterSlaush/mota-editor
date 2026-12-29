@@ -34,6 +34,52 @@ describe("Library", () => {
     expect(await found).toEqual(["a.md"]);
   });
 
+  it("lists the commands of a tab", async () => {
+    const commands = library.commands("t1");
+    expect(asked).toMatchObject([{ type: "commands", tabId: "t1" }]);
+    const clear = { name: "/clear", description: "Start a new chat" };
+    library.heard({ type: "commands", id: asked[0].id, commands: [clear] });
+    expect(await commands).toEqual([clear]);
+  });
+
+  it("looks in a folder, or passes on why it cannot", async () => {
+    const folder = { path: "/work", folders: [], files: ["a.txt"] };
+    const start = library.folder(null);
+    const gone = library.folder("/gone");
+    expect(asked).toMatchObject([
+      { type: "folder", path: null },
+      { type: "folder", path: "/gone" },
+    ]);
+    library.heard({ type: "folder", id: asked[0].id, folder });
+    library.heard({ type: "folder", id: asked[1].id, refused: "/gone is gone." });
+    expect(await start).toEqual(folder);
+    await expect(gone).rejects.toThrow("/gone is gone.");
+  });
+
+  it("creates a folder, and finds out where it is", async () => {
+    const created = library.createFolder("/work", "diseño");
+    expect(asked).toMatchObject([
+      { type: "createFolder", within: "/work", name: "diseño" },
+    ]);
+    library.heard({ type: "answer", id: asked[0].id });
+    await Promise.resolve();
+    // Some disks keep an accent as a letter of its own.
+    const name = "diseño".normalize("NFD");
+    const folders = [{ name, path: `/work/${name}` }];
+    library.heard({
+      type: "folder",
+      id: asked[1].id,
+      folder: { path: "/work", folders, files: [] },
+    });
+    expect(await created).toBe(`/work/${name}`);
+  });
+
+  it("passes on why a folder cannot be created", async () => {
+    const created = library.createFolder("/work", "shop");
+    library.heard({ type: "answer", id: asked[0].id, refused: "It is there already." });
+    await expect(created).rejects.toThrow("It is there already.");
+  });
+
   it("passes on why a file cannot be opened", async () => {
     const page = library.open("t1", "a.html");
     library.heard({ type: "file", id: asked[0].id, refused: "a.html is gone." });

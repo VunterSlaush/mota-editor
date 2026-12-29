@@ -98,6 +98,16 @@ describe("the phone", () => {
     expect(follow(refused, { type: "refusalRead", id: "a" }).sent).toEqual([]);
   });
 
+  it("goes to the tab it had opened, which is listed right after", () => {
+    const wanted = after(listed("t1"), {
+      type: "asked",
+      command: { type: "openProject", id: "a", path: "/work/site" },
+    });
+    const now = follow(wanted, heard({ type: "answer", id: "a", tabId: "t2" }));
+    expect(now).toMatchObject({ openTabId: "t2", sent: [] });
+    expect(follow(now, listed("t1", "t2")).openTabId).toBe("t2");
+  });
+
   it("skips what a newer computer says that it does not know", () => {
     const news = { type: "news" } as unknown as ComputerMessage;
     expect(after(heard(news))).toEqual(newPhoneState("Desk"));

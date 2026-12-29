@@ -6,6 +6,7 @@ import type { RemotePort } from "../ports/remotePort";
 import type { AppSettings, TabState } from "../state/appState";
 import type { Store } from "../state/store";
 import type { CancelTurn } from "./cancelTurn";
+import type { OpenProject } from "./openProject";
 import { optionsForPhone } from "./remoteView";
 import type { RespondLink } from "./respondLink";
 import type { RespondPermission, RespondQuestion } from "./respondPermission";
@@ -18,10 +19,16 @@ export interface PhoneActions {
   readonly respondPermission: Pick<RespondPermission, "execute">;
   readonly respondQuestion: Pick<RespondQuestion, "execute">;
   readonly respondLink: Pick<RespondLink, "execute">;
+  readonly openProject: Pick<OpenProject, "open">;
 }
 
 type FileCommand = Extract<PhoneCommand, { type: "file" }>;
-type CardOrStop = Exclude<PhoneCommand, { type: "send" | "file" }>;
+/** Those about a tab that is open, as the rest of them are. */
+type TabCommand = Exclude<
+  PhoneCommand,
+  { type: "file" | "openProject" | "createFolder" }
+>;
+type CardOrStop = Exclude<TabCommand, { type: "send" }>;
 
 const TAB_CLOSED = "That tab is closed on your computer.";
 const NO_LONGER_WAITING = "This was already answered, or the agent moved on.";
@@ -30,6 +37,7 @@ const CHANGES_PERMISSION =
   "This command changes what the tab may do without asking. Run it on your computer.";
 const NOT_SAVED = "The file could not be saved on your computer.";
 const FILE_MISSING = "A file did not reach your computer. Attach it again.";
+const NOT_OPENED = "The folder could not be opened on your computer.";
 const FAILED = "The agent did not get it. Look at the tab on your computer.";
 
 /**
@@ -47,12 +55,18 @@ export class RunPhoneCommand {
   constructor(
     private readonly store: Store,
     private readonly actions: PhoneActions,
-    private readonly port: Pick<RemotePort, "saveFile">,
+    private readonly port: Pick<RemotePort, "saveFile" | "listFolder" | "createFolder">,
   ) {}
 
   /** Resolves to the reason it was refused, or undefined for none. */
   async execute(command: PhoneCommand): Promise<string | undefined> {
     if (command.type === "file") return this.keep(command);
+    if (command.type === "openProject") return this.open(command.path);
+    if (command.type === "createFolder") {
+      return this.port
+        .createFolder(command.within, command.name)
+        .then(() => undefined, String);
+    }
     const files = command.type === "send" ? await this.pathsOf(command.files) : [];
     if (!files) return FILE_MISSING;
     const { tabs, settings } = this.store.getState();
@@ -71,6 +85,16 @@ export class RunPhoneCommand {
     return this.carryOut(command).then(
       () => undefined,
       () => FAILED,
+    );
+  }
+
+  /** Looked into first: a tab on a folder that is gone helps nobody. */
+  private async open(path: string): Promise<string | undefined> {
+    const problem = await this.port.listFolder(path).then(() => undefined, String);
+    if (problem) return problem;
+    return this.actions.openProject.open(path).then(
+      () => undefined,
+      () => NOT_OPENED,
     );
   }
 
@@ -116,7 +140,7 @@ export class RunPhoneCommand {
 }
 
 function refusalOf(
-  command: Exclude<PhoneCommand, FileCommand>,
+  command: TabCommand,
   tab: TabState,
   settings: AppSettings,
 ): string | undefined {

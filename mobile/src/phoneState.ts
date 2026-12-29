@@ -96,7 +96,7 @@ function withHeard(now: PhoneState, message: ComputerMessage): PhoneState {
         ? { ...now, chat: foldChat(now.chat, message) }
         : now;
     case "answer":
-      return withAnswer(now, message.id, message.refused);
+      return withAnswer(goneTo(now, message.tabId), message.id, message.refused);
     default:
       return now; // from a newer computer
   }
@@ -106,6 +106,11 @@ function withHeard(now: PhoneState, message: ComputerMessage): PhoneState {
 function withTabs(now: PhoneState, tabs: readonly RemoteTab[]): PhoneState {
   const isStillOpen = tabs.some((tab) => tab.id === now.openTabId);
   return isStillOpen ? { ...now, tabs } : { ...now, tabs, openTabId: null, chat: null };
+}
+
+/** Where a folder was opened. The computer lists that tab right after. */
+function goneTo(now: PhoneState, tabId: string | undefined): PhoneState {
+  return tabId ? { ...now, openTabId: tabId, chat: null } : now;
 }
 
 function withAnswer(
