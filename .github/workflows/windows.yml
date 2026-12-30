@@ -35,7 +35,7 @@ jobs:
       # Also makes dist/, which the Rust side does not compile without.
       - run: npm run build
 
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
         working-directory: src-tauri
       # Ignored elsewhere, because it leaves a notification behind.
       - run: cargo test --locked --lib -- --ignored windows_shows

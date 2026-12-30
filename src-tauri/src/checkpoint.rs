@@ -354,6 +354,8 @@ mod tests {
         async fn new() -> Self {
             let repo = Self { dir: tempfile::tempdir().expect("temp dir") };
             repo.git(&["init", "--quiet"]).await;
+            // Git for Windows changes line endings unless told not to.
+            repo.git(&["config", "core.autocrlf", "false"]).await;
             repo
         }
 

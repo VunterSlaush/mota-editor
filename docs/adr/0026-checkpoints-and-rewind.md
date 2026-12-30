@@ -68,6 +68,9 @@ the conversation is intact and the message says one half worked.
 - **An untracked secret that is not ignored is copied into `.git`** as a loose
   object until it is collected. It never leaves the machine: nothing refers
   to it, so nothing pushes it.
+- **Line endings are git's.** With `core.autocrlf` on, the default of Git for
+  Windows, a restored text file gets Windows line endings, as it would from
+  `git stash`.
 - After restoring only the files the agent still believes in its edits. The
   dialog says so.
 - An agent refuses cursors from before its last compaction. Codex has none in
