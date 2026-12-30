@@ -1,9 +1,13 @@
+import { invoke } from "@tauri-apps/api/core";
 import {
   isPermissionGranted,
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import type { NotificationPort, WaitingAgent } from "../../core/ports/notificationPort";
+
+const IS_WINDOWS =
+  typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
 
 /** Enough for the few lines a notification has. */
 const LONGEST_TEXT = 240;
@@ -48,8 +52,11 @@ export class TauriNotifications implements NotificationPort {
   }
 
   async show(title: string, body: string): Promise<void> {
+    const text = { title: showable(title), body: showable(body) };
+    // The plugin drops the click there, and nobody has to give permission.
+    if (IS_WINDOWS) return invoke("show_windows_notification", text);
     if (!(await this.ensurePermission())) return;
-    sendNotification({ title: showable(title), body: showable(body) });
+    sendNotification(text);
   }
 
   private async ensurePermission(): Promise<boolean> {

@@ -1,7 +1,7 @@
-# ADR-0036 — Introducing Mota to Windows, for its notifications
+# ADR-0036 — Notifications on Windows: an introduction, and a click
 
 - Status: accepted
-- Date: 2026-12-29
+- Date: 2026-12-30
 - Relates to: ADR-0010 (the app badge), ADR-0032 (notifications on the phone)
 
 ## Context
@@ -13,6 +13,9 @@ without anybody being told.
 Both of our installers, `.exe` and `.msi`, put that id on the Start menu
 shortcut. A copy of `mota-editor.exe` alone has no shortcut, and was silent.
 
+Clicking a notification did nothing either. macOS brings the app to the front by
+itself. Windows tells the program, and the notification plugin drops it.
+
 ## Decision
 
 **Mota writes its id, name and icon to the registry each time it starts on
@@ -23,18 +26,24 @@ example for an app without an installer.
 
 It is written with `reg`, which is part of Windows, through
 `runner::os_command`. A registry library would be a dependency for two values.
-The icon has to be a file, so a copy goes next to Mota's settings.
+The icon has to be a file, so a copy goes next to Mota's settings. It happens in
+the background, and a failure is logged.
 
-It happens in the background, and a failure is logged. The dot on the taskbar
-(ADR-0010) does not depend on it.
+**On Windows the notification is shown with `tauri-winrt-notification`
+directly**, and a click on it brings Mota to the front. That is the library the
+plugin uses itself, so nothing is added to what gets built. It is a dependency
+on Windows alone. Other systems keep the plugin.
+
+**GitHub compiles and tests the Windows side after every push**
+(`.github/workflows/windows.yml`), because nobody who works on Mota does so on
+Windows. One of the tests shows a notification and then asks Windows whether it
+did. Each run also has an installer to download.
 
 ## Consequences
 
-- An installed Mota does it too, though it has no need. Finding out how it was
-  installed would take more code than writing two values again.
+- An installed Mota registers itself too, though it has no need. Finding out how
+  it was installed would take more code than writing two values again.
 - Uninstalling leaves the two values and the icon behind.
-- Started from `target\debug` or `target\release`, a notification says it is
-  from Windows PowerShell. The plugin decides that, for a build that is being
-  worked on.
-- Clicking a notification on Windows does not bring Mota to the front yet. The
-  plugin does not pass the click on.
+- A click brings back a Mota that is running. After it was closed, clicking an
+  old notification does nothing.
+- No test clicks on a notification.

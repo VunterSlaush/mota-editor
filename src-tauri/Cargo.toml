@@ -49,6 +49,12 @@ objc2-app-kit = { version = "0.3", features = [
   "NSView",
 ] }
 
+# The notification plugin shows a notification with this and drops the click
+# on it. Used directly, the click brings Mota to the front. Already in the lock
+# file. See docs/adr/0036-introducing-mota-to-windows.md.
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.7"
+
 [dev-dependencies]
 # Test-only: billing_log walks a real directory tree, so its tests build one.
 tempfile = "3"

@@ -16,7 +16,6 @@ mod fs_confine;
 mod git;
 mod history_file;
 mod mcp_probe;
-mod notification_identity;
 mod other_computers;
 mod phone_alerts;
 mod phone_files;
@@ -36,6 +35,7 @@ mod shell_session;
 mod sign_in;
 mod stay_awake;
 mod terminal;
+mod windows_notifications;
 mod workspace_file;
 mod worktree;
 
@@ -82,7 +82,7 @@ pub fn run() {
                 .on_navigation(stays_in_app)
                 .build()?;
             let app = app.handle().clone();
-            notification_identity::introduce(&app);
+            windows_notifications::introduce(&app);
             main.on_window_event(move |event| {
                 if let tauri::WindowEvent::Destroyed = event {
                     other_computers::close_with_main(&app);
@@ -113,6 +113,7 @@ pub fn run() {
             commands::list_custom_commands,
             commands::list_subagents,
             app_badge::set_app_badge,
+            windows_notifications::show_windows_notification,
             commands::open_external,
             commands::open_extensions_dir,
             commands::open_path,
