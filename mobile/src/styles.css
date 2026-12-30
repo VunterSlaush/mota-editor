@@ -572,6 +572,23 @@ header {
   background: transparent;
 }
 
+.queued-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* As large to a finger as any other, without making the bubble taller. */
+.queued-foot button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -8px -14px -8px 0;
+  padding: 0 14px;
+  color: var(--text);
+}
+
 .line--error {
   align-self: flex-start;
   border: 1px solid color-mix(in srgb, var(--error) 55%, var(--border));
@@ -640,6 +657,20 @@ header {
   background: var(--bg-input);
   color: inherit;
   font: inherit;
+}
+
+.display-guard {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.display-guard p {
+  margin: 0;
 }
 
 .note--alone {

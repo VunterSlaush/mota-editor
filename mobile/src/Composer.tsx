@@ -2,33 +2,22 @@ import { Paperclip, Plus, X } from "@phosphor-icons/react";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
+  type RefObject,
   useEffect,
   useRef,
   useState,
 } from "react";
+import { type DraftFile, type Drafts, EMPTY_DRAFT } from "./drafts";
 import { type FileToSend, fileToSend } from "./fileToSend";
 import type { SentCommand } from "./phoneState";
 import type { Suggester, Suggestion } from "./suggester";
 import { useSuggestions } from "./useSuggestions";
 
-/** A file already on its way to the computer, by the id it was sent under. */
-export interface DraftFile {
-  readonly id: string;
-  readonly name: string;
-  readonly preview?: string;
-}
-
-/** A prompt that is not sent yet. */
-export interface Draft {
-  readonly text: string;
-  readonly files: readonly DraftFile[];
-}
-
-export const EMPTY_DRAFT: Draft = { text: "", files: [] };
-
 interface Props {
-  readonly draft: Draft;
-  readonly onDraft: (draft: Draft) => void;
+  readonly drafts: Drafts;
+  /** What this chat's draft is kept under. */
+  readonly chatKey: string;
+  readonly box: RefObject<HTMLTextAreaElement>;
   readonly onSend: (text: string, files: readonly string[]) => void;
   /** Sends a file ahead and names it. Null when the computer takes none. */
   readonly sendFile: ((file: FileToSend) => string) | null;
@@ -40,18 +29,17 @@ interface Props {
 }
 
 export function Composer(props: Props) {
-  const { onDraft, onSend, sendFile, suggester, sent, onRefusalRead } = props;
-  const [draft, setDraft] = useState(props.draft);
+  const { drafts, chatKey, box, onSend, sendFile, suggester, sent, onRefusalRead } =
+    props;
+  const [draft, setDraft] = useState(() => drafts.of(chatKey));
   const [isChoosing, setIsChoosing] = useState(false);
   const [note, setNote] = useState("");
-  const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const { text, files } = draft;
   const suggestions = useSuggestions(suggester, text);
 
-  useEffect(() => {
-    onDraft(draft);
-  }, [draft, onDraft]);
+  useEffect(() => drafts.keep(chatKey, draft), [drafts, chatKey, draft]);
+  useEffect(() => drafts.show(chatKey, setDraft), [drafts, chatKey]);
 
   const attach = async (chosen: readonly File[]) => {
     if (!sendFile || chosen.length === 0) return;

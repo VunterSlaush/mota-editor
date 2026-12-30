@@ -209,4 +209,9 @@ describe("restoreSessions", () => {
       state.tabs[0].messages.filter((m) => m.text.startsWith("Picked up where")),
     ).toHaveLength(1);
   });
+
+  it("says so when the app went down in the middle of a turn", async () => {
+    const { state } = await run(tabWith("old-1"), transcript({ unfinished: true }));
+    expect(state.tabs[0].messages[2].text).toMatch(/still running when this was saved/);
+  });
 });

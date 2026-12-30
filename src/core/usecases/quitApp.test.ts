@@ -48,8 +48,9 @@ function guarded(tabs: readonly TabState[]) {
   });
   const window = new FakeWindow();
   const blocked: (readonly TabState[])[] = [];
-  new QuitApp(store, window).guard((working) => blocked.push(working));
-  return { window, blocked };
+  const quitApp = new QuitApp(store, window);
+  quitApp.guard((working) => blocked.push(working));
+  return { quitApp, window, blocked };
 }
 
 describe("QuitApp", () => {
@@ -97,5 +98,12 @@ describe("QuitApp", () => {
     await new QuitApp(store, window).execute();
 
     expect(window.closed).toBe(1);
+  });
+
+  it("closes without asking once there is nowhere to ask", () => {
+    const { quitApp, window, blocked } = guarded([tab("alpha", { busy: true })]);
+    quitApp.stopGuarding();
+    window.handler?.();
+    expect([window.closed, blocked]).toEqual([1, []]);
   });
 });

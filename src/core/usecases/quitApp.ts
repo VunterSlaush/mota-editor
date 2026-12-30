@@ -33,6 +33,11 @@ export class QuitApp {
     });
   }
 
+  /** For a view that goes away: with nowhere to ask, closing just closes. */
+  stopGuarding(): void {
+    this.window.onCloseRequested(() => void this.execute());
+  }
+
   /** Leave, whatever is running. */
   async execute(): Promise<void> {
     await this.window.close();

@@ -26,7 +26,12 @@ import { Store } from "../state/store";
 import { ApplyCommandConfig } from "./applyCommandConfig";
 import { CancelTurn } from "./cancelTurn";
 import { ListSubagents } from "./listSubagents";
-import { FOLLOWUP_SETTLE_MS, FOLLOWUP_TOOL_GRACE_MS, SendPrompt } from "./sendPrompt";
+import {
+  FOLLOWUP_SETTLE_MS,
+  FOLLOWUP_TOOL_GRACE_MS,
+  SAVE_EVERY_MS,
+  SendPrompt,
+} from "./sendPrompt";
 import { SelectEffort, SelectMode, SelectModel, SelectPermission } from "./switchTab";
 
 /** Test double — a scripted agent, per the case study's in-memory gateways. */
@@ -123,6 +128,10 @@ class FakeNotifications {
 
 class FakeTranscriptStore implements TranscriptStore {
   saved: PersistedTranscript[] = [];
+  /** As the turn left it. It is written while the turn runs too. */
+  last(): PersistedTranscript {
+    return this.saved[this.saved.length - 1];
+  }
   /** What a previous run left on disk, by id. */
   stored = new Map<string, PersistedTranscript>();
   async save(_projectPath: string, transcript: PersistedTranscript) {
@@ -201,7 +210,19 @@ function setup(script: AgentTurnEvent[] = [], checkpoints?: CheckpointPort) {
     new ListSubagents(store, agentCatalog),
     checkpoints,
   );
-  return { store, gateway, workspace, transcripts, notifications, agentCatalog, useCase };
+  const cancelTurn = new CancelTurn(store, gateway, (tabId) =>
+    useCase.saveTranscript(tabId),
+  );
+  return {
+    store,
+    gateway,
+    workspace,
+    transcripts,
+    notifications,
+    agentCatalog,
+    useCase,
+    cancelTurn,
+  };
 }
 
 class FakeAgentCatalog implements AgentCatalog {
@@ -301,16 +322,22 @@ describe("the way back to before a prompt", () => {
     checkpoints.wait = new Promise((resolve) => {
       release = resolve;
     });
-    const { store, gateway, useCase } = setup([COMPLETED], checkpoints);
+    const { store, gateway, transcripts, useCase, cancelTurn } = setup(
+      [COMPLETED],
+      checkpoints,
+    );
 
     const sent = useCase.execute("t1", "Hello");
     await flush();
-    await new CancelTurn(store, gateway).execute("t1");
+    expect(transcripts.last().unfinished).toBe(true);
+    await cancelTurn.execute("t1");
     release();
     await sent;
 
     expect(gateway.requests).toEqual([]);
     expect(tabOf(store).busy).toBe(false);
+    // No agent will report the end of it.
+    expect(transcripts.last().unfinished).toBeUndefined();
   });
 
   it("starts only the newer prompt when one was stopped and another sent", async () => {
@@ -319,11 +346,11 @@ describe("the way back to before a prompt", () => {
     checkpoints.wait = new Promise((resolve) => {
       release = resolve;
     });
-    const { store, gateway, useCase } = setup([COMPLETED], checkpoints);
+    const { gateway, useCase, cancelTurn } = setup([COMPLETED], checkpoints);
 
     const first = useCase.execute("t1", "first");
     await flush();
-    await new CancelTurn(store, gateway).execute("t1");
+    await cancelTurn.execute("t1");
     const second = useCase.execute("t1", "second");
     await flush();
     release();
@@ -801,8 +828,8 @@ describe("SendPrompt transcript identity", () => {
 
     await useCase.execute("t1", "Hello");
 
-    expect(transcripts.saved[0].providerSessionId).toBe("claude-abc");
-    expect(transcripts.saved[0].id).not.toBe("claude-abc");
+    expect(transcripts.last().providerSessionId).toBe("claude-abc");
+    expect(transcripts.last().id).not.toBe("claude-abc");
   });
 
   it("leaves it absent when the provider never reported one", async () => {
@@ -810,7 +837,7 @@ describe("SendPrompt transcript identity", () => {
 
     await useCase.execute("t1", "Hello");
 
-    expect(transcripts.saved[0].providerSessionId).toBeUndefined();
+    expect(transcripts.last().providerSessionId).toBeUndefined();
   });
 
   it("rejoins the restored transcript when the agent is still in that conversation", async () => {
@@ -826,12 +853,12 @@ describe("SendPrompt transcript identity", () => {
     await useCase.execute("t1", "and now the tests");
     await flush(); // saveTranscript is fire-and-forget
 
-    expect(transcripts.saved[0].id).toBe("old-1");
-    expect(transcripts.saved[0].messages.map((m) => m.text)).toEqual([
+    expect(transcripts.last().id).toBe("old-1");
+    expect(transcripts.last().messages.map((m) => m.text)).toEqual([
       "the first prompt",
       "and now the tests",
     ]);
-    expect(transcripts.saved[0].title).toBe("the first prompt");
+    expect(transcripts.last().title).toBe("the first prompt");
     expect(store.getState().tabs[0].historySessionId).toBe("old-1");
   });
 
@@ -848,8 +875,8 @@ describe("SendPrompt transcript identity", () => {
     await useCase.execute("t1", "carry on");
     await flush(); // saveTranscript is fire-and-forget
 
-    expect(transcripts.saved[0].id).not.toBe("old-1");
-    expect(transcripts.saved[0].messages.map((m) => m.text)).toEqual(["carry on"]);
+    expect(transcripts.last().id).not.toBe("old-1");
+    expect(transcripts.last().messages.map((m) => m.text)).toEqual(["carry on"]);
     expect(transcripts.stored.get("old-1")?.messages).toHaveLength(1); // untouched
   });
 
@@ -863,7 +890,7 @@ describe("SendPrompt transcript identity", () => {
     await useCase.execute("t1", "carry on");
     await flush(); // saveTranscript is fire-and-forget
 
-    expect(transcripts.saved[0].id).not.toBe("old-1");
+    expect(transcripts.last().id).not.toBe("old-1");
   });
 });
 
@@ -1376,21 +1403,63 @@ describe("SendPrompt", () => {
     ]);
 
     await useCase.execute("t1", "refactor the login module please");
-    await new Promise((resolve) => setTimeout(resolve, 0)); // saveTranscript is fire-and-forget
 
-    expect(transcripts.saved).toHaveLength(1);
-    expect(transcripts.saved[0].title).toBe("refactor the login module please");
-    expect(transcripts.saved[0].projectPath).toBe("/work/alpha");
-    expect(transcripts.saved[0].messages.map((m) => m.role)).toEqual([
-      "user",
-      "assistant",
-    ]);
-    expect(store.getState().tabs[0].historySessionId).toBe(transcripts.saved[0].id);
+    const saved = transcripts.last();
+    expect(saved.title).toBe("refactor the login module please");
+    expect(saved.projectPath).toBe("/work/alpha");
+    expect(saved.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(saved.unfinished).toBeUndefined();
+    expect(store.getState().tabs[0].historySessionId).toBe(saved.id);
 
     // A second turn re-saves the SAME session, not a new one.
     await useCase.execute("t1", "and add tests");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(transcripts.saved[1].id).toBe(transcripts.saved[0].id);
+    expect(new Set(transcripts.saved.map(({ id }) => id))).toEqual(new Set([saved.id]));
+  });
+
+  describe("while a turn runs", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("has written the prompt down before the agent says a word", async () => {
+      const { transcripts, workspace, useCase } = setup();
+      await useCase.execute("t1", "a long job");
+      const { id, messages, unfinished } = transcripts.last();
+      expect(messages.map((m) => m.text)).toEqual(["a long job"]);
+      expect(unfinished).toBe(true);
+      expect(workspace.saved?.projects[0].historySessionId).toBe(id);
+    });
+
+    it("writes the chat down again every so often, not with every word", async () => {
+      const { transcripts, gateway, useCase } = setup();
+      await useCase.execute("t1", "a long job");
+      const before = transcripts.saved.length;
+      const say = (text: string) => gateway.lastOnEvent?.({ kind: "assistant", text });
+      say("Reading.");
+      say("Still reading.");
+      expect(transcripts.saved).toHaveLength(before);
+      vi.advanceTimersByTime(SAVE_EVERY_MS);
+      say("Found it.");
+      say("Fixing it.");
+      expect(transcripts.saved).toHaveLength(before + 1);
+      expect(transcripts.last().messages.at(-1)?.text).toBe("Found it.");
+    });
+
+    it("writes it down before it waits for the user", async () => {
+      const { transcripts, gateway, useCase } = setup();
+      await useCase.execute("t1", "plan it");
+      gateway.lastOnEvent?.(PLAN_APPROVAL);
+      expect(transcripts.last().messages.at(-1)?.role).toBe("approval");
+    });
+
+    it("says so when it cannot", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const { store, transcripts, useCase } = setup();
+      transcripts.save = async () => {
+        throw "No space left on device";
+      };
+      await useCase.execute("t1", "a long job");
+      expect(store.getState().trouble).toMatch(/could not save the chat in “alpha”/);
+    });
   });
 
   it("queues a prompt sent while a turn is running", async () => {
@@ -1658,6 +1727,21 @@ describe("a follow-up the agent starts on its own", () => {
     const saved = transcripts.saved.at(-1);
     expect(transcripts.saved.length).toBe(savedByTheTurn + 1);
     expect(saved?.messages.at(-1)?.text).toBe("CI is green.");
+  });
+
+  it("does not leave a chat unfinished on disk for a quiet report", async () => {
+    const { transcripts, say } = await afterATurn();
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
+
+    say({ kind: "usage", used: 1000, size: 200000 });
+    await vi.advanceTimersByTimeAsync(FOLLOWUP_SETTLE_MS + 1000);
+    expect(transcripts.last().unfinished).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
+    say({ kind: "assistant", text: "CI is green." });
+    expect(transcripts.last().unfinished).toBe(true);
+    await vi.advanceTimersByTimeAsync(FOLLOWUP_SETTLE_MS + 1000);
+    expect(transcripts.last().unfinished).toBeUndefined();
   });
 
   it("stays quiet for a stretch that only reported token usage", async () => {
@@ -2018,11 +2102,11 @@ describe("SendPrompt — command sequences", () => {
   });
 
   it("Stop discards the steps that have not run", async () => {
-    const { store, gateway, useCase } = setup();
+    const { store, useCase, cancelTurn } = setup();
     define(store, SHIP);
     await useCase.execute("t1", "/ship");
 
-    await new CancelTurn(store, gateway).execute("t1");
+    await cancelTurn.execute("t1");
 
     expect(tabOf(store).queued).toHaveLength(0);
     expect(tabOf(store).messages.at(-1)?.text).toContain("Discarded 2 queued messages");

@@ -40,6 +40,7 @@ import { groupToolRuns, segmentQuietRuns } from "../../core/entities/toolRun";
 import type { FreshSessionSpec } from "../../core/usecases/executePlanInFreshSession";
 import { fileName } from "../fileName";
 import { CommandText } from "./CommandText";
+import { DisplayGuard } from "./DisplayGuard";
 import { LinkCard } from "./LinkCard";
 import { Markdown } from "./MarkdownLite";
 import { PlanHandoff } from "./PlanHandoff";
@@ -196,14 +197,18 @@ export function MessageList({
 
   // One render path for every row, grouped or not: a collapsed run must
   // show, expanded, exactly what the transcript would have shown flat.
-  const renderRow = ({ message: m, count, detail, status }: Row) =>
+  const renderRow = (row: Row) => (
+    <DisplayGuard key={row.message.id} what="This message" subject={row.message}>
+      {drawRow(row)}
+    </DisplayGuard>
+  );
+  const drawRow = ({ message: m, count, detail, status }: Row) =>
     m.role === "question" ? (
-      <QuestionCard key={m.id} message={m} onAnswer={onAnswerQuestion} />
+      <QuestionCard message={m} onAnswer={onAnswerQuestion} />
     ) : m.role === "link" ? (
-      <LinkCard key={m.id} message={m} onRespond={onRespondLink} />
+      <LinkCard message={m} onRespond={onRespondLink} />
     ) : m.role === "approval" ? (
       <ApprovalCard
-        key={m.id}
         message={m}
         guardedToolCall={findToolCall(messages, m.approval?.toolCallId)}
         onRespond={onRespondPermission}
@@ -220,7 +225,6 @@ export function MessageList({
       />
     ) : (
       <MessageBubble
-        key={m.id}
         message={m}
         count={count}
         detail={detail}

@@ -12,7 +12,9 @@ import type { CommandInfo } from "../entities/command";
 import type { CommandConfig } from "../entities/commandConfig";
 import type { CommandSequence } from "../entities/commandSequence";
 import type { Cost } from "../entities/cost";
+import { withTakenBack } from "../entities/draft";
 import type { ExtensionDescriptor, ExtensionStatus } from "../entities/extension";
+import { isTrusted } from "../entities/folderTrust";
 import type { GitActionResult, GitVerb } from "../entities/gitAction";
 import type { McpServerConfig } from "../entities/mcpServer";
 import type {
@@ -47,6 +49,7 @@ import { withSubagentActivity, withSubagentPatch } from "../entities/subagentRun
 import type { BoundaryPreset, SubtaskScope } from "../entities/subtask";
 import type { TabColorId } from "../entities/tabColor";
 import { tabIsWorking } from "../entities/tabStatus";
+import { isRunningToolStatus } from "../entities/toolRun";
 import type { ProvisionEntry, WorktreeSettings } from "../entities/worktree";
 import { defaultWorktreeSettings, samePath } from "../entities/worktree";
 import { DEFAULT_ZOOM_LEVEL } from "../entities/zoom";
@@ -236,6 +239,8 @@ export interface AppSettings {
   /** Where paired phones are alerted while their app is closed (ADR-0032).
    *  Whoever knows it can listen. "" when they are not. */
   readonly alertChannel: string;
+  /** Folders the user vouched for, so that they are asked once (ADR-0033). */
+  readonly trustedFolders: readonly string[];
 }
 
 export interface RemotePhone extends PairedPhone {
@@ -264,6 +269,8 @@ export interface AppState {
   /** Installed extensions, as the host last described them. */
   readonly extensions: readonly ExtensionDescriptor[];
   readonly remote: RemoteState;
+  /** Something wrong with the app itself, in a sentence, until it is read. */
+  readonly trouble?: string;
 }
 
 export const defaultSettings: AppSettings = {
@@ -285,6 +292,7 @@ export const defaultSettings: AppSettings = {
   terminalSuggestions: true,
   remoteControl: false,
   alertChannel: "",
+  trustedFolders: [],
 };
 
 export const initialState: AppState = {
@@ -310,6 +318,7 @@ export type Action =
     }
   | { type: "settings/changed"; patch: Partial<AppSettings> }
   | { type: "remote/changed"; patch: Partial<RemoteState> }
+  | { type: "app/troubleChanged"; trouble: string | undefined }
   | { type: "tab/opened"; project: Project }
   | { type: "tab/closed"; tabId: string }
   | { type: "worktree/preparing"; tabId: string }
@@ -478,6 +487,8 @@ export type Action =
     }
   | { type: "chat/queueShifted"; tabId: string }
   | { type: "chat/queueRemoved"; tabId: string; index: number }
+  /** Out of the queue and into the draft, to be edited. */
+  | { type: "chat/queueTakenBack"; tabId: string; index: number }
   | { type: "chat/queueCleared"; tabId: string }
   | {
       type: "chat/sessionRecorded";
@@ -544,6 +555,9 @@ export function reduce(state: AppState, action: Action): AppState {
 
     case "remote/changed":
       return { ...state, remote: { ...state.remote, ...action.patch } };
+
+    case "app/troubleChanged":
+      return { ...state, trouble: action.trouble };
 
     case "tab/opened": {
       // Re-activate rather than duplicate — but only among plain tabs.
@@ -980,7 +994,7 @@ export function reduce(state: AppState, action: Action): AppState {
         // Another conversation: its spending and its helpers are its own.
         cost: undefined,
         subagents: undefined,
-        messages: action.messages.map(withDeadLink),
+        messages: action.messages.map(asSaved),
         historySessionId: action.sessionId,
         restoredHistorySessionId: undefined,
         plan: action.plan ?? [],
@@ -1082,15 +1096,7 @@ export function reduce(state: AppState, action: Action): AppState {
       // both, and both must stop looking answerable.
       return mapTab(state, action.tabId, (tab) => ({
         ...tab,
-        messages: tab.messages.map((m) => {
-          if (m.approval && !m.approval.resolvedOptionId && !m.approval.cancelled) {
-            return { ...m, approval: { ...m.approval, cancelled: true } };
-          }
-          if (m.question && !m.question.answers && !m.question.cancelled) {
-            return { ...m, question: { ...m.question, cancelled: true } };
-          }
-          return m;
-        }),
+        messages: tab.messages.map(withoutRequest),
       }));
 
     case "chat/busyChanged":
@@ -1137,6 +1143,19 @@ export function reduce(state: AppState, action: Action): AppState {
         ...tab,
         queued: tab.queued.filter((_, i) => i !== action.index),
       }));
+
+    case "chat/queueTakenBack":
+      return mapTab(state, action.tabId, (tab) => {
+        const { queued, draft = "", draftAttachments = [] } = tab;
+        const taken = queued[action.index];
+        if (!taken) return tab;
+        return {
+          ...tab,
+          queued: queued.filter((one) => one !== taken),
+          draft: withTakenBack(draft, taken.prompt),
+          draftAttachments: [...new Set([...taken.attachments, ...draftAttachments])],
+        };
+      });
 
     case "chat/queueCleared":
       return mapTab(state, action.tabId, (tab) => ({ ...tab, queued: [] }));
@@ -1228,11 +1247,32 @@ function appendDelta(
   return [...messages.slice(0, -1), { ...last, text: last.text + text }];
 }
 
-/** A link still open when a transcript was saved: whoever was waiting
- *  for it is long gone, so it must not come back as something to do. */
-function withDeadLink(message: ChatMessage): ChatMessage {
-  if (!message.link || message.link.outcome !== undefined) return message;
-  return { ...message, link: { ...message.link, outcome: "withdrawn" } };
+/** What nobody will answer any more: the turn that waited for it is over. */
+function withoutRequest(message: ChatMessage): ChatMessage {
+  const { approval, question } = message;
+  if (approval && !approval.resolvedOptionId && !approval.cancelled) {
+    return { ...message, approval: { ...approval, cancelled: true } };
+  }
+  if (question && !question.answers && !question.cancelled) {
+    return { ...message, question: { ...question, cancelled: true } };
+  }
+  return message;
+}
+
+/**
+ * A message of a conversation that comes back from disk. Whatever it was
+ * waiting for is gone: nobody is behind its link, and a tool that was
+ * running when the app went down never came back.
+ */
+function asSaved(message: ChatMessage): ChatMessage {
+  const { link, toolCall } = message;
+  if (link && link.outcome === undefined) {
+    return { ...message, link: { ...link, outcome: "withdrawn" } };
+  }
+  if (toolCall && isRunningToolStatus(toolCall.status)) {
+    return { ...message, toolCall: { ...toolCall, status: "failed" } };
+  }
+  return withoutRequest(message);
 }
 
 /** Change one prompt's turn details; a no-op when it has none. */
@@ -1354,6 +1394,13 @@ export function projectDefaults(settings: AppSettings): ProjectDefaults {
     model: settings.defaultModel[provider],
     effort: settings.defaultEffort[provider],
   };
+}
+
+/** Whether a folder may be opened without asking: every open tab is on one
+ *  that was vouched for, or that Mota made out of one (ADR-0033). */
+export function trustsFolder({ settings, tabs }: AppState, path: string): boolean {
+  const open = tabs.map(({ project }) => project.path);
+  return isTrusted([...settings.trustedFolders, ...open], path);
 }
 
 export function activeTab(state: AppState): TabState | null {

@@ -20,6 +20,7 @@ import {
   DemoShell,
   DemoShellHistory,
   DemoTranscriptStore,
+  DemoTrustPrompt,
   DemoWindow,
   DemoWorkspaceStore,
   DemoWorktreeProvisioning,
@@ -47,6 +48,7 @@ import { TauriRemote } from "../adapters/tauri/tauriRemote";
 import { TauriShell } from "../adapters/tauri/tauriShell";
 import { TauriShellHistory } from "../adapters/tauri/tauriShellHistory";
 import { TauriTranscriptStore } from "../adapters/tauri/tauriTranscriptStore";
+import { TauriTrustPrompt } from "../adapters/tauri/tauriTrustPrompt";
 import { TauriWindow } from "../adapters/tauri/tauriWindow";
 import { TauriWorkspaceStore } from "../adapters/tauri/tauriWorkspaceStore";
 import { TauriWorktreeProvisioning } from "../adapters/tauri/tauriWorktreeProvisioning";
@@ -86,6 +88,7 @@ import { AnswerPhoneQuestion } from "../core/usecases/phoneQuestion";
 import { QuitApp } from "../core/usecases/quitApp";
 import { RemoteControl } from "../core/usecases/remoteControl";
 import { ReorderTabs } from "../core/usecases/reorderTabs";
+import { ReportedWorkspaceStore } from "../core/usecases/reportedSaves";
 import { RespondLink } from "../core/usecases/respondLink";
 import { RespondPermission, RespondQuestion } from "../core/usecases/respondPermission";
 import { RestoreWorkspace } from "../core/usecases/restoreWorkspace";
@@ -121,6 +124,8 @@ export interface AppContext {
   readonly restoreWorkspace: RestoreWorkspace;
   readonly openProject: OpenProject;
   readonly closeProject: CloseProject;
+  /** The user has read what is wrong with the app itself. */
+  readonly dismissTrouble: () => void;
   /** Guards the window's close button while a tab is still working. */
   readonly quitApp: QuitApp;
   readonly switchTab: SwitchTab;
@@ -203,7 +208,10 @@ export function createAppContext(): AppContext {
   const store = new Store();
   const inTauri = isTauriRuntime();
   const agentGateway = inTauri ? new TauriAgentGateway() : new DemoAgentGateway();
-  const workspaceStore = inTauri ? new TauriWorkspaceStore() : new DemoWorkspaceStore();
+  const workspaceStore = new ReportedWorkspaceStore(
+    store,
+    inTauri ? new TauriWorkspaceStore() : new DemoWorkspaceStore(),
+  );
   const folderPicker = inTauri ? new TauriFolderPicker() : new DemoFolderPicker();
   const filePicker = inTauri ? new TauriFilePicker() : new DemoFilePicker();
   const commandCatalog = inTauri ? new TauriCommandCatalog() : new DemoCommandCatalog();
@@ -286,7 +294,9 @@ export function createAppContext(): AppContext {
   const providerProbe = inTauri ? new TauriProviderProbe() : new DemoProviderProbe();
 
   // Shared: what the screen drives is what a paired phone drives.
-  const cancelTurn = new CancelTurn(store, agentGateway);
+  const cancelTurn = new CancelTurn(store, agentGateway, (tabId) =>
+    sendPrompt.saveTranscript(tabId),
+  );
   const respondPermission = new RespondPermission(store, agentGateway, workspaceStore);
   const respondQuestion = new RespondQuestion(store, agentGateway);
   const respondLink = new RespondLink(store, agentGateway);
@@ -301,6 +311,7 @@ export function createAppContext(): AppContext {
     agentGateway,
     newId,
     gitPort,
+    inTauri ? new TauriTrustPrompt() : new DemoTrustPrompt(),
   );
   const phoneAlerts = new PhoneAlerts(
     store,
@@ -328,6 +339,8 @@ export function createAppContext(): AppContext {
     ),
     openProject,
     closeProject,
+    dismissTrouble: () =>
+      store.dispatch({ type: "app/troubleChanged", trouble: undefined }),
     quitApp: new QuitApp(store, windowPort),
     switchTab: new SwitchTab(store, workspaceStore),
     reorderTabs: new ReorderTabs(store, workspaceStore),

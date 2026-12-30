@@ -10,6 +10,8 @@ describe("OpenProject", () => {
   let picked: string | null;
   let warmed: string[];
   let saved: number[];
+  let asked: string[];
+  let isVouchedFor: boolean;
   let openProject: OpenProject;
 
   beforeEach(() => {
@@ -17,6 +19,8 @@ describe("OpenProject", () => {
     picked = null;
     warmed = [];
     saved = [];
+    asked = [];
+    isVouchedFor = true;
     const ids = ["t1", "t2", "t3"];
     openProject = new OpenProject(
       store,
@@ -30,6 +34,12 @@ describe("OpenProject", () => {
       } as unknown as AgentGateway,
       () => ids.shift() ?? "none left",
       { worktrees: async () => [] } as unknown as GitPort,
+      {
+        ask: async (path) => {
+          asked.push(path);
+          return isVouchedFor;
+        },
+      },
     );
   });
 
@@ -41,6 +51,28 @@ describe("OpenProject", () => {
     picked = "/work/shop";
     await openProject.execute();
     expect(paths()).toEqual(["/work/shop"]);
+  });
+
+  it("asks about a folder once, and leaves alone what is not trusted", async () => {
+    picked = "/work/found";
+    isVouchedFor = false;
+    await openProject.execute();
+    expect([paths(), warmed]).toEqual([[], []]);
+    isVouchedFor = true;
+    await openProject.execute();
+    const [{ project }] = store.getState().tabs;
+    store.dispatch({ type: "tab/closed", tabId: project.id });
+    await openProject.execute();
+    expect(asked).toEqual(["/work/found", "/work/found"]);
+    expect(paths()).toEqual(["/work/found"]);
+  });
+
+  it("does not ask about a folder that a tab is on already", async () => {
+    await openProject.open("/work/shop");
+    store.dispatch({ type: "settings/changed", patch: { trustedFolders: [] } });
+    picked = "/work/shop";
+    await openProject.execute();
+    expect(asked).toEqual([]);
   });
 
   it("opens a folder it is told, remembers it and wakes its agent", async () => {

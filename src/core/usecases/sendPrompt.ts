@@ -58,6 +58,7 @@ import type { ApplyCommandConfig } from "./applyCommandConfig";
 import type { ListSubagents } from "./listSubagents";
 import { persistWorkspace } from "./persistWorkspace";
 import { declineParkedPlan } from "./planApproval";
+import { reportedSave } from "./reportedSaves";
 import type { RunExtensionCommand } from "./runExtensionCommand";
 import { startNewChat } from "./startNewChat";
 
@@ -88,6 +89,12 @@ const DELTA_FLUSH_MS = 33;
  * room to spare and still lands the transcript promptly.
  */
 export const FOLLOWUP_SETTLE_MS = 8_000;
+
+/**
+ * How much of a running turn a crash may cost. A turn can go on for an
+ * hour, and until it is saved the chat is nowhere but in memory.
+ */
+export const SAVE_EVERY_MS = 30_000;
 
 interface DeltaBuffer {
   role: "assistant" | "thought";
@@ -405,6 +412,7 @@ export class SendPrompt {
     }
     // The clock comes from here, not the reducer, which stays pure.
     this.store.dispatch({ type: "chat/busyChanged", tabId, busy: true, at: sentAt });
+    this.saveMidTurn(tabId);
 
     const turn = (this.generation.get(tabId) ?? 0) + 1;
     this.generation.set(tabId, turn);
@@ -475,6 +483,7 @@ export class SendPrompt {
       message: errorMessage(describeFailure(descriptor.displayName, failure)),
     });
     this.store.dispatch({ type: "chat/busyChanged", tabId, busy: false });
+    this.save(tabId);
     // Same reason: a failure is not a completion, so nothing downstream
     // will ever come back for what is still queued.
     this.drainQueue(tabId);
@@ -561,6 +570,31 @@ export class SendPrompt {
   private onEvent(tabId: string, event: AgentTurnEvent, turn: number): void {
     if (turn !== this.generation.get(tabId)) return; // a superseded turn's tail
     this.dispatchEvent(tabId, event);
+    this.saveAsItGoes(tabId, event);
+  }
+
+  /** When each tab's chat was last written. */
+  private readonly savedAt = new Map<string, number>();
+
+  /** Now and then, and at once before a wait that can be long: for the
+   *  user, or for whatever the agent does with the session it just got. */
+  private saveAsItGoes(tabId: string, { kind }: AgentTurnEvent): void {
+    const isWaiting = kind === "permission" || kind === "question" || kind === "session";
+    const since = Date.now() - (this.savedAt.get(tabId) ?? 0);
+    if (isWaiting || since >= SAVE_EVERY_MS) this.saveMidTurn(tabId);
+  }
+
+  /** A tab that may still turn out to be on an earlier transcript waits for
+   *  the end of its turn: which one it is on takes the agent's word. */
+  private saveMidTurn(tabId: string): void {
+    const tab = tabById(this.store.getState(), tabId);
+    if (tab && !tab.restoredHistorySessionId) this.save(tabId);
+  }
+
+  /** The chat first: the workspace names the transcript its tab is on. */
+  private save(tabId: string): void {
+    void this.saveTranscript(tabId);
+    void persistWorkspace(this.store.getState(), this.workspaceStore);
   }
 
   /**
@@ -589,6 +623,9 @@ export class SendPrompt {
       });
     }
     this.dispatchEvent(tabId, event);
+    // Only what is saved again when the agent goes quiet: anything else
+    // would leave the chat on disk as one that was never finished.
+    if (showsUpInTheChat(event)) this.saveAsItGoes(tabId, event);
 
     if (open) clearTimeout(open.timer);
     const openTools = open?.openTools ?? new Set<string>();
@@ -644,8 +681,7 @@ export class SendPrompt {
     // A stretch of nothing but usage updates is not news.
     if (!open.notable) return;
     this.requestAttention(tabId);
-    void persistWorkspace(this.store.getState(), this.workspaceStore);
-    void this.saveTranscript(tabId);
+    this.save(tabId);
   }
 
   private dispatchEvent(tabId: string, event: AgentTurnEvent): void {
@@ -869,8 +905,7 @@ export class SendPrompt {
         // After the estimate (so the delta has an endpoint) and before
         // the save (so the transcript carries the completed meta).
         this.completeTurnMeta(tabId, event.stopReason);
-        void persistWorkspace(this.store.getState(), this.workspaceStore);
-        void this.saveTranscript(tabId);
+        this.save(tabId);
         // Asked before acted on: compacting and starting a new chat
         // both take the tab for themselves, and `execute` suspends at
         // its first await long before `busy` goes up. Draining anyway
@@ -1141,15 +1176,21 @@ export class SendPrompt {
   }
 
   /** Persist the conversation so it appears in the History panel. Done
-   *  after every turn; public for what changes a transcript otherwise. */
+   *  during and after every turn; public for what changes a transcript
+   *  otherwise. */
   async saveTranscript(tabId: string): Promise<void> {
     const tab = tabById(this.store.getState(), tabId);
     if (!tab || tab.messages.length === 0) return;
+    this.savedAt.set(tabId, Date.now());
 
     let sessionId = tab.historySessionId;
     let earlier: readonly ChatMessage[] = [];
     if (!sessionId) {
-      const resumed = await this.restoredTranscript(tab);
+      // Only waited for when there is one to look at. Two saves in a row
+      // would otherwise both find no id, and give the chat one each.
+      const resumed = tab.restoredHistorySessionId
+        ? await this.restoredTranscript(tab, tab.restoredHistorySessionId)
+        : null;
       sessionId = resumed?.id ?? this.newId();
       earlier = resumed?.messages ?? [];
       this.store.dispatch({ type: "chat/historySessionAssigned", tabId, sessionId });
@@ -1157,21 +1198,21 @@ export class SendPrompt {
 
     const messages = [...earlier, ...tab.messages];
     const firstUserMessage = messages.find((m) => m.role === "user");
-    await this.transcriptStore
-      .save(tab.project.path, {
-        id: sessionId,
-        title: (firstUserMessage?.text ?? "Untitled").slice(0, 80),
-        savedAt: Date.now(),
-        provider: tab.project.provider,
-        projectPath: tab.project.path,
-        // Recorded by the "session" event earlier in this same turn, so
-        // it is already in the tab by the time the save runs.
-        providerSessionId: tab.project.providerSessions[tab.project.provider],
-        messages,
-        plan: tab.plan.length > 0 ? tab.plan : undefined,
-        planFilePath: tab.planFilePath, // path only — content read on reopen
-      })
-      .catch(() => undefined); // history is best-effort, never load-bearing
+    const saving = this.transcriptStore.save(tab.project.path, {
+      id: sessionId,
+      title: (firstUserMessage?.text ?? "Untitled").slice(0, 80),
+      savedAt: Date.now(),
+      provider: tab.project.provider,
+      projectPath: tab.project.path,
+      // Recorded by the "session" event earlier in this same turn, so
+      // it is already in the tab by the time the save at its end runs.
+      providerSessionId: tab.project.providerSessions[tab.project.provider],
+      messages,
+      plan: tab.plan.length > 0 ? tab.plan : undefined,
+      planFilePath: tab.planFilePath, // path only — content read on reopen
+      ...(tab.busy ? { unfinished: true } : {}),
+    });
+    await reportedSave(this.store, `the chat in “${tabLabel(tab.project)}”`, saving);
   }
 
   /**
@@ -1189,11 +1230,14 @@ export class SendPrompt {
    * overwriting it with only the messages since the reload) would lose
    * the one it holds.
    */
-  private async restoredTranscript(tab: TabState): Promise<PersistedTranscript | null> {
+  private async restoredTranscript(
+    tab: TabState,
+    claimedId: string,
+  ): Promise<PersistedTranscript | null> {
     const live = tab.project.providerSessions[tab.project.provider];
-    if (!tab.restoredHistorySessionId || !live) return null;
+    if (!live) return null;
     const stored = await this.transcriptStore
-      .load(tab.project.path, tab.restoredHistorySessionId)
+      .load(tab.project.path, claimedId)
       .catch(() => null);
     return stored?.providerSessionId === live ? stored : null;
   }

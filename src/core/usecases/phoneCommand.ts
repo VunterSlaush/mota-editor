@@ -1,21 +1,30 @@
 import { commandConfigKey, leadingCommand } from "../entities/commandConfig";
 import { sequenceSteps } from "../entities/commandSequence";
 import { pendingApproval, pendingLink, pendingQuestion } from "../entities/message";
-import type { AlertsWanted, PhoneCommand } from "../entities/remote";
+import {
+  type AlertsWanted,
+  type PhoneCommand,
+  takenBackFileId,
+} from "../entities/remote";
 import type { RemotePort } from "../ports/remotePort";
-import type { AppSettings, TabState } from "../state/appState";
+import {
+  type AppSettings,
+  type TabState,
+  tabById,
+  trustsFolder,
+} from "../state/appState";
 import type { Store } from "../state/store";
 import type { CancelTurn } from "./cancelTurn";
 import type { OpenProject } from "./openProject";
 import type { PhoneAlerts } from "./phoneAlerts";
-import { optionsForPhone } from "./remoteView";
+import { optionsForPhone, remoteQueue } from "./remoteView";
 import type { RespondLink } from "./respondLink";
 import type { RespondPermission, RespondQuestion } from "./respondPermission";
 import type { SendPrompt } from "./sendPrompt";
 
 /** What a phone can set in motion: the use cases the screen drives. */
 export interface PhoneActions {
-  readonly sendPrompt: Pick<SendPrompt, "execute">;
+  readonly sendPrompt: Pick<SendPrompt, "execute" | "removeQueued">;
   readonly cancelTurn: Pick<CancelTurn, "execute">;
   readonly respondPermission: Pick<RespondPermission, "execute">;
   readonly respondQuestion: Pick<RespondQuestion, "execute">;
@@ -25,17 +34,24 @@ export interface PhoneActions {
 }
 
 type FileCommand = Extract<PhoneCommand, { type: "file" }>;
+type OpenCommand = Extract<PhoneCommand, { type: "openProject" }>;
 /** Those about a tab that is open, as the rest of them are. */
 type TabCommand = Exclude<Extract<PhoneCommand, { tabId: string }>, FileCommand>;
-type CardOrStop = Exclude<TabCommand, { type: "send" }>;
+type UnqueueCommand = Extract<PhoneCommand, { type: "unqueue" }>;
+/** Those that are done by the time they are answered. */
+type PromptCommand = Exclude<TabCommand, { type: "send" }>;
 
 const TAB_CLOSED = "That tab is closed on your computer.";
 const NO_LONGER_WAITING = "This was already answered, or the agent moved on.";
+const NO_LONGER_QUEUED = "This prompt is no longer waiting. It may have just been sent.";
+const TOO_LONG = "This prompt is too long for the phone. Edit it on your computer.";
 const ONLY_ON_THE_COMPUTER = "This can only be chosen on your computer.";
 const CHANGES_PERMISSION =
   "This command changes what the tab may do without asking. Run it on your computer.";
 const NOT_SAVED = "The file could not be saved on your computer.";
 const FILE_MISSING = "A file did not reach your computer. Attach it again.";
+const NOT_TRUSTED =
+  "Mota has to ask first whether you trust this folder. Open it on your computer, or update Mota Remote.";
 const NOT_OPENED = "The folder could not be opened on your computer.";
 const FAILED = "The agent did not get it. Look at the tab on your computer.";
 
@@ -47,8 +63,8 @@ const FAILED = "The agent did not get it. Look at the tab on your computer.";
  * is asked first, and the phone gets an answer either way.
  */
 export class RunPhoneCommand {
-  /** The path each file is getting, by the id it was sent under. A prompt
-   *  can arrive before the file it names is written. */
+  /** The path each file is getting, by what the phone calls it. A prompt can
+   *  arrive before the file it names is written. */
   private readonly files = new Map<string, Promise<string>>();
 
   constructor(
@@ -63,7 +79,7 @@ export class RunPhoneCommand {
       case "file":
         return this.keep(command);
       case "openProject":
-        return this.open(command.path);
+        return this.open(command);
       case "createFolder":
         return reasonOf(this.port.createFolder(command.within, command.name));
       case "alerts":
@@ -102,9 +118,10 @@ export class RunPhoneCommand {
   }
 
   /** Looked into first: a tab on a folder that is gone helps nobody. */
-  private async open(path: string): Promise<string | undefined> {
+  private async open({ path, trusted }: OpenCommand): Promise<string | undefined> {
     const problem = await reasonOf(this.port.listFolder(path));
     if (problem) return problem;
+    if (!trusted && !trustsFolder(this.store.getState(), path)) return NOT_TRUSTED;
     return this.actions.openProject.open(path).then(
       () => undefined,
       () => NOT_OPENED,
@@ -129,11 +146,22 @@ export class RunPhoneCommand {
     return found.length === ids.length ? found : null;
   }
 
-  private carryOut(command: CardOrStop): Promise<void> {
+  /** Its files are kept for when the phone sends it again. */
+  private unqueue({ id, tabId, index }: UnqueueCommand): void {
+    const queued = tabById(this.store.getState(), tabId)?.queued[index];
+    for (const [at, path] of (queued?.attachments ?? []).entries()) {
+      this.files.set(takenBackFileId(id, at), Promise.resolve(path));
+    }
+    this.actions.sendPrompt.removeQueued(tabId, index);
+  }
+
+  private async carryOut(command: PromptCommand): Promise<void> {
     const { tabId } = command;
     switch (command.type) {
       case "stop":
         return this.actions.cancelTurn.execute(tabId);
+      case "unqueue":
+        return this.unqueue(command);
       case "approve":
         return this.actions.respondPermission.execute(
           tabId,
@@ -169,6 +197,8 @@ function refusalOf(
         : undefined;
     case "stop":
       return undefined;
+    case "unqueue":
+      return unqueueRefusal(tab, command.index, command.text);
     case "approve":
       return approvalRefusal(tab, command.requestId, command.optionId);
     case "reply":
@@ -178,6 +208,13 @@ function refusalOf(
     case "link":
       return pendingLink(tab.messages, command.requestId) ? undefined : NO_LONGER_WAITING;
   }
+}
+
+function unqueueRefusal(tab: TabState, index: number, text: string): string | undefined {
+  const waiting = tab.queued.slice(index, index + 1);
+  if (waiting[0]?.prompt === text) return undefined;
+  const isCutShort = remoteQueue(waiting)[0]?.text === text;
+  return isCutShort ? TOO_LONG : NO_LONGER_QUEUED;
 }
 
 function approvalRefusal(

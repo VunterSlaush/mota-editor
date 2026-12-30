@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AgentGateway } from "../ports/agentGateway";
 import type { TranscriptStore } from "../ports/transcriptStore";
-import type { PersistedWorkspace, WorkspaceStore } from "../ports/workspacePort";
+import type {
+  LoadedWorkspace,
+  PersistedWorkspace,
+  WorkspaceStore,
+} from "../ports/workspacePort";
 import { type AppSettings, defaultSettings } from "../state/appState";
 import { Store } from "../state/store";
 import { toPersisted } from "./persistWorkspace";
@@ -79,6 +83,7 @@ const CUSTOM_SETTINGS: AppSettings = {
   terminalSuggestions: false,
   remoteControl: true,
   alertChannel: "mota-1",
+  trustedFolders: ["/work/shop"],
 };
 
 /**
@@ -179,10 +184,36 @@ describe("RestoreWorkspace settings", () => {
     expect(ceilinged.settings.autoCompactThreshold).toBe(0.95);
   });
 
+  it("trusts the folders that were open before Mota asked about folders", async () => {
+    const projects = [
+      { id: "t1", path: "/work/shop", provider: "claude", providerSessions: {} },
+    ] as const;
+    const older = await restore({ ...EMPTY, projects });
+    expect(older.settings.trustedFolders).toEqual(["/work/shop"]);
+
+    const settings = { trustedFolders: [] };
+    const newer = await restore({ ...EMPTY, projects, settings });
+    expect(newer.settings.trustedFolders).toEqual([]);
+  });
+
   it("leaves the state alone when there is no workspace file at all", async () => {
     const state = await restore(null);
     expect(state.settings).toEqual(defaultSettings);
     expect(state.tabs).toEqual([]);
+  });
+});
+
+describe("RestoreWorkspace when the file is not what was saved", () => {
+  it("passes on what happened to it", async () => {
+    const trouble = "The file with your tabs and settings was damaged.";
+    const state = await restore({ ...EMPTY, trouble } as LoadedWorkspace);
+    expect(state.trouble).toBe(trouble);
+  });
+
+  it("starts all the same when there is no reading it", async () => {
+    const state = await restore({ projects: "?" } as unknown as PersistedWorkspace);
+    expect(state.trouble).toMatch(/could not read your tabs/);
+    expect(state.settings).toEqual(defaultSettings);
   });
 });
 

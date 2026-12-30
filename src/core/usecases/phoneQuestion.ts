@@ -4,7 +4,7 @@ import type { ChatMessage } from "../entities/message";
 import { folderAround } from "../entities/project";
 import type { ComputerMessage, PhoneQuestion, RemoteFolder } from "../entities/remote";
 import type { RemotePort } from "../ports/remotePort";
-import { type AppState, type TabState, tabById } from "../state/appState";
+import { type AppState, type TabState, tabById, trustsFolder } from "../state/appState";
 import type { Store } from "../state/store";
 import type { ListCommands } from "./listCommands";
 import type { ListProjectFiles } from "./listProjectFiles";
@@ -49,7 +49,7 @@ export class AnswerPhoneQuestion {
       }
       case "folder":
         return this.look(question.path).then(
-          (folder) => ({ type: "folder", id, folder }),
+          (folder) => ({ type: "folder", id, folder: this.withTrust(folder) }),
           (why) => ({ type: "folder", id, refused: String(why) }),
         );
     }
@@ -62,6 +62,10 @@ export class AnswerPhoneQuestion {
       (data) => ({ type: "file", id, data }),
       (why) => ({ type: "file", id, refused: String(why) }),
     );
+  }
+
+  private withTrust(folder: RemoteFolder): RemoteFolder {
+    return { ...folder, trusted: trustsFolder(this.store.getState(), folder.path) };
   }
 
   /** Without a path it begins where the projects are, or else at home. */

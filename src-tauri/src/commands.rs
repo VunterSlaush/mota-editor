@@ -500,7 +500,7 @@ pub async fn list_subagents(
 }
 
 #[tauri::command]
-pub async fn load_workspace(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn load_workspace(app: AppHandle) -> Result<workspace_file::Loaded, String> {
     run_blocking(move || workspace_file::load(&app).map_err(|e| e.to_string())).await
 }
 

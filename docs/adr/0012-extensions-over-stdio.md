@@ -45,7 +45,10 @@ the webview would hand every extension the whole app.
   blob, so a compromised webview can ask but cannot approve (it never
   supplies the permission list either; Rust re-reads the manifest from
   disk). A changed permission set flips the extension back to
-  needs-approval. The Rust broker is the sole enforcement point: every
+  needs-approval, and so does another folder: a repository can copy a
+  name and a permission list, so the grant names the folders it was
+  given in, and on a name clash the user's own extension wins over a
+  project's. The Rust broker is the sole enforcement point: every
   extension→host call passes `required_permission` before dispatch.
   Under this model `shell:exec` ≈ the user's own privileges — the dialog
   says so plainly rather than pretending otherwise.

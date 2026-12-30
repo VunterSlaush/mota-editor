@@ -6,7 +6,7 @@ interface Props {
   readonly onYes: () => void;
 }
 
-/** For what cannot be undone from here. */
+/** For what cannot be undone from here, or needs a second look. */
 export function Confirm({ question, yes, look, onCancel, onYes }: Props) {
   return (
     <div className="card">

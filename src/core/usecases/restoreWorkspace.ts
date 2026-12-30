@@ -11,7 +11,11 @@ import type { WorktreeSettings } from "../entities/worktree";
 import { clampZoomLevel } from "../entities/zoom";
 import type { AgentGateway } from "../ports/agentGateway";
 import type { TranscriptStore } from "../ports/transcriptStore";
-import type { PersistedSettings, WorkspaceStore } from "../ports/workspacePort";
+import type {
+  LoadedWorkspace,
+  PersistedWorkspace,
+  WorkspaceStore,
+} from "../ports/workspacePort";
 import type { AppSettings, TabState } from "../state/appState";
 import { defaultSettings } from "../state/appState";
 import type { Store } from "../state/store";
@@ -29,10 +33,22 @@ export class RestoreWorkspace {
     private readonly transcriptStore: TranscriptStore,
   ) {}
 
+  /** Never rejects: an app that cannot read its file still has to start. */
   async execute(): Promise<void> {
-    const persisted = await this.workspaceStore.load();
-    if (!persisted) return;
+    try {
+      const persisted = await this.workspaceStore.load();
+      if (persisted) this.restore(persisted);
+    } catch (why) {
+      this.tell(`Mota could not read your tabs and settings, so it starts empty. ${why}`);
+    }
+  }
 
+  private tell(trouble: string): void {
+    this.store.dispatch({ type: "app/troubleChanged", trouble });
+  }
+
+  private restore(persisted: LoadedWorkspace): void {
+    if (persisted.trouble) this.tell(persisted.trouble);
     const tabs: TabState[] = persisted.projects.map((p) => ({
       project: {
         id: p.id,
@@ -77,7 +93,7 @@ export class RestoreWorkspace {
       type: "workspace/restored",
       tabs,
       activeTabId,
-      settings: restoredSettings(persisted.settings),
+      settings: restoredSettings(persisted),
     });
     // Not awaited: the tab bar is already painted, and rejoining the
     // agents runs behind it.
@@ -86,7 +102,10 @@ export class RestoreWorkspace {
 }
 
 /** Field by field, so a file written before a setting existed still loads. */
-function restoredSettings(persisted: PersistedSettings | undefined): AppSettings {
+function restoredSettings({
+  settings: persisted,
+  projects,
+}: PersistedWorkspace): AppSettings {
   return {
     defaultProvider: persisted?.defaultProvider ?? defaultSettings.defaultProvider,
     defaultMode: persisted?.defaultMode ?? defaultSettings.defaultMode,
@@ -110,6 +129,8 @@ function restoredSettings(persisted: PersistedSettings | undefined): AppSettings
       persisted?.terminalSuggestions ?? defaultSettings.terminalSuggestions,
     remoteControl: persisted?.remoteControl ?? defaultSettings.remoteControl,
     alertChannel: persisted?.alertChannel ?? defaultSettings.alertChannel,
+    // Whoever was working in a folder before Mota asked has answered.
+    trustedFolders: persisted?.trustedFolders ?? projects.map(({ path }) => path),
   };
 }
 

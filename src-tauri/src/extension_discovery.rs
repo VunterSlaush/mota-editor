@@ -34,18 +34,22 @@ pub struct DiscoveredExtension {
     pub manifest: Result<ExtensionManifest, ManifestError>,
 }
 
-/// Scan every extension folder, project dirs before the user dir; on an
-/// id clash the first wins (same stable-dedup posture as command
-/// discovery) and the loser is simply not listed twice.
+/// Scan every extension folder. On an id clash the first wins and the
+/// loser is simply not listed twice — the user's own comes first, so that
+/// no repository can take the place of something they installed.
 pub fn discover(app: &AppHandle, project_paths: &[String]) -> Vec<DiscoveredExtension> {
+    discover_in(app.path().home_dir().ok().as_deref(), project_paths)
+}
+
+fn discover_in(home: Option<&Path>, project_paths: &[String]) -> Vec<DiscoveredExtension> {
     let mut found: Vec<DiscoveredExtension> = Vec::new();
+    if let Some(home) = home {
+        let dir = home.join(".mota").join("extensions");
+        collect_from_dir(&dir, ExtensionOrigin::User, None, &mut found);
+    }
     for project in project_paths {
         let dir = Path::new(project).join(".mota").join("extensions");
         collect_from_dir(&dir, ExtensionOrigin::Project, Some(project.clone()), &mut found);
-    }
-    if let Ok(home) = app.path().home_dir() {
-        let dir = home.join(".mota").join("extensions");
-        collect_from_dir(&dir, ExtensionOrigin::User, None, &mut found);
     }
     found.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
     found.dedup_by(|a, b| a.dir_name == b.dir_name);
@@ -129,4 +133,30 @@ fn confined_file(ext_dir: &Path, relative: &str, what: &str) -> Result<PathBuf, 
         return Err(format!("{what} is outside the extension: {relative}"));
     }
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn install(root: &Path, name: &str) {
+        let dir = root.join(".mota").join("extensions").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(MANIFEST_FILE), "{}").unwrap();
+    }
+
+    #[test]
+    fn a_project_cannot_take_the_place_of_what_the_user_installed() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        install(home.path(), "prs");
+        install(project.path(), "prs");
+        install(project.path(), "lint");
+        let projects = [project.path().to_string_lossy().into_owned()];
+
+        let found = discover_in(Some(home.path()), &projects);
+
+        let listed: Vec<_> = found.iter().map(|one| (one.dir_name.as_str(), one.origin)).collect();
+        assert_eq!(listed, [("lint", ExtensionOrigin::Project), ("prs", ExtensionOrigin::User)]);
+    }
 }

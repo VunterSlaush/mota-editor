@@ -45,6 +45,13 @@ does not stack prompts. The alternative — `WindowEvent::CloseRequested`
 plus `api.prevent_close()` in Rust, and a command to finally close —
 needs two hops and a new command to say the same thing.
 
+**⌘Q closes the window.** The Quit that Tauri puts in a Mac app's menu ends
+the process on the spot, so the question was asked of whoever clicked the red
+button and of nobody else. `quit_menu.rs` puts its own in that place, which
+closes the main window like the button does. Quitting from the Dock, or by
+logging out, still asks nothing: macOS asks the app's delegate then, and that
+one belongs to tao.
+
 **Coming back is two halves, ordered by what they cost.** The transcript
 is ours and on disk: `restoreSessions` reads it and paints the tab in a
 file read, so the conversation is there on the first frame. Rejoining the
@@ -73,7 +80,9 @@ top of a boot it was paying anyway.
   new privilege, and it is the one the close button already had.
 - The webview now owns whether the app can quit. A frontend wedged badly
   enough to stop rendering is a window that will not close — accepted:
-  the same webview already owns every other way out of the app.
+  the same webview already owns every other way out of the app. One that
+  fails to draw is another matter: `DisplayGuard` replaces what broke, and
+  with the whole window gone, closing it asks nothing any more.
 - Two tabs of one repository can wear the same label, so the quit
   dialog's list carries tab ids rather than keying on the words.
 - Not taken: confirming on an unanswered approval (you can leave one),

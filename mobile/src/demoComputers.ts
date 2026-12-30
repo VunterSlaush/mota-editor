@@ -402,6 +402,8 @@ function demoAgent(store: Store): Omit<PhoneActions, "alerts"> {
         if (!isBusy(tabId)) return send(tabId, prompt, attachments);
         store.dispatch({ type: "chat/promptQueued", tabId, prompt, attachments });
       },
+      removeQueued: (tabId, index) =>
+        store.dispatch({ type: "chat/queueRemoved", tabId, index }),
     },
     cancelTurn: { execute: async (tabId) => setBusy(tabId, false) },
     respondPermission: {

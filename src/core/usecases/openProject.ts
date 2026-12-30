@@ -1,8 +1,9 @@
+import { withTrusted } from "../entities/folderTrust";
 import { newProject } from "../entities/project";
 import type { AgentGateway } from "../ports/agentGateway";
 import type { GitPort } from "../ports/gitPort";
-import type { FolderPicker, WorkspaceStore } from "../ports/workspacePort";
-import { projectDefaults } from "../state/appState";
+import type { FolderPicker, TrustPrompt, WorkspaceStore } from "../ports/workspacePort";
+import { projectDefaults, trustsFolder } from "../state/appState";
 import type { Store } from "../state/store";
 import { persistWorkspace } from "./persistWorkspace";
 import { warmTab } from "./warmSessions";
@@ -23,15 +24,25 @@ export class OpenProject {
     private readonly agentGateway: AgentGateway,
     private readonly newId: IdGenerator,
     private readonly git: GitPort,
+    private readonly trustPrompt: TrustPrompt,
   ) {}
 
+  /** The question comes before anything looks into the folder: its own git
+   *  settings alone can name a program to run (ADR-0033). */
   async execute(): Promise<void> {
     const path = await this.folderPicker.pickFolder();
-    if (path) await this.open(path);
+    if (!path) return;
+    const isTrusted = trustsFolder(this.store.getState(), path);
+    if (isTrusted || (await this.trustPrompt.ask(path))) await this.open(path);
   }
 
-  /** For a phone, which has no use for this computer's folder dialog. */
+  /** For a folder that the user has vouched for, here or on a phone. */
   async open(path: string): Promise<void> {
+    const { trustedFolders } = this.store.getState().settings;
+    this.store.dispatch({
+      type: "settings/changed",
+      patch: { trustedFolders: withTrusted(trustedFolders, path) },
+    });
     // A picked folder may itself be a linked worktree — mark it so the
     // tab's icon tells the truth however the folder was opened.
     const worktreeOf = await detectWorktreeOf(this.git, path);

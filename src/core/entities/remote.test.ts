@@ -27,8 +27,10 @@ describe("phoneMessage", () => {
     { type: "folder", id: "1", path: "" },
     { type: "folder", id: "1", path: "/work" },
     { type: "openProject", id: "1", path: "/work/shop" },
+    { type: "openProject", id: "1", path: "/work/shop", trusted: true },
     { type: "createFolder", id: "1", within: "/work", name: "shop" },
     { type: "stop", id: "1", tabId: "t1" },
+    { type: "unqueue", id: "1", tabId: "t1", index: 0, text: "then test it" },
     { type: "approve", id: "1", tabId: "t1", requestId: "r", optionId: "allow" },
     { type: "reply", id: "1", tabId: "t1", requestId: "r", answers: { q: "yes" } },
     { type: "link", id: "1", tabId: "t1", requestId: "r", action: "decline" },
@@ -63,6 +65,10 @@ describe("phoneMessage", () => {
     ["looking for what is not text", { type: "find", id: "1", tabId: "t1", text: 1 }],
     ["a file without a name", { type: "file", id: "f1", tabId: "t1", data: "aGk=" }],
     ["an empty file", { type: "file", id: "f1", tabId: "t1", name: "a", data: "" }],
+    [
+      "a place in the queue that is none",
+      { type: "unqueue", id: "1", tabId: "t1", index: -1, text: "then test it" },
+    ],
     [
       "an approval without a choice",
       { type: "approve", id: "1", tabId: "t", requestId: "r" },

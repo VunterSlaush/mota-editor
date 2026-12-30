@@ -46,6 +46,7 @@ import { ChangesPanel } from "./ChangesPanel";
 import { Composer } from "./Composer";
 import { ContextFullBar } from "./ContextFullBar";
 import { DiffModal } from "./DiffModal";
+import { DisplayGuard } from "./DisplayGuard";
 import { ExtensionPanel, type ExtensionPanelsView } from "./ExtensionPanel";
 import { FilesPanel } from "./FilesPanel";
 import { HistoryPanel } from "./HistoryPanel";
@@ -182,6 +183,7 @@ interface Props {
   onNewChatOnDefaults: () => void;
   onSend: (prompt: string, attachments: readonly string[]) => void;
   onDraftChange: (draft: string, attachments: readonly string[]) => void;
+  onEditQueued: (index: number) => void;
   onRemoveQueued: (index: number) => void;
   onCancel: () => void;
   onSelectProvider: (provider: ProviderId) => void;
@@ -264,8 +266,17 @@ interface Props {
   ) => Promise<{ output: string; truncated: boolean; exited: boolean } | null>;
 }
 
-/** UI — the chat for one project: header, transcript, plan, composer. */
-export function ChatPanel({
+/** UI — the chat for one project: header, transcript, plan, composer. An
+ *  error in it leaves the tab bar, and so the way to the other tabs. */
+export function ChatPanel(props: Props) {
+  return (
+    <DisplayGuard what="This tab">
+      <Chat {...props} />
+    </DisplayGuard>
+  );
+}
+
+function Chat({
   modelCatalog,
   modelProblem,
   modelCatalogs,
@@ -294,6 +305,7 @@ export function ChatPanel({
   onNewChatOnDefaults,
   onSend,
   onDraftChange,
+  onEditQueued,
   onRemoveQueued,
   onCancel,
   onSelectProvider,
@@ -847,6 +859,7 @@ export function ChatPanel({
             attachments={tab.draftAttachments ?? EMPTY_ATTACHMENTS}
             onDraftChange={onDraftChange}
             queued={tab.queued}
+            onEditQueued={onEditQueued}
             onRemoveQueued={onRemoveQueued}
             placeholder={`Ask ${providerName} about ${tab.project.name}… (/ commands, @ files, ! terminal)`}
             commands={commands}

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { assistantMessage, linkMessage, userMessage } from "../entities/message";
+import {
+  approvalMessage,
+  assistantMessage,
+  linkMessage,
+  questionMessage,
+  toolCallMessage,
+  userMessage,
+} from "../entities/message";
 import { newProject } from "../entities/project";
 import type { SubtaskScope } from "../entities/subtask";
 import {
@@ -376,6 +383,47 @@ describe("chat/promptsQueuedNext", () => {
     });
 
     expect(after.tabs[0].queued).toBe(before);
+  });
+});
+
+describe("chat/queueTakenBack", () => {
+  const waiting = (...prompts: string[]) =>
+    prompts.reduce(
+      (state, prompt) =>
+        reduce(state, {
+          type: "chat/promptQueued",
+          tabId: "t1",
+          prompt,
+          attachments: [`/${prompt}.png`],
+        }),
+      open(initialState, "t1", "/a"),
+    );
+  const takeBack = (state: AppState, index: number) =>
+    reduce(state, { type: "chat/queueTakenBack", tabId: "t1", index }).tabs[0];
+
+  it("moves the prompt and its files to the text box", () => {
+    const tab = takeBack(waiting("one", "two"), 0);
+    expect(tab.queued.map((q) => q.prompt)).toEqual(["two"]);
+    expect(tab).toMatchObject({ draft: "one", draftAttachments: ["/one.png"] });
+  });
+
+  it("keeps what was being written already", () => {
+    const writing = reduce(waiting("one"), {
+      type: "chat/draftChanged",
+      tabId: "t1",
+      draft: "half a thought",
+      attachments: ["/one.png", "/b.png"],
+    });
+    expect(takeBack(writing, 0)).toMatchObject({
+      queued: [],
+      draft: "one\n\nhalf a thought",
+      draftAttachments: ["/one.png", "/b.png"],
+    });
+  });
+
+  it("does nothing for a prompt that has just been sent", () => {
+    const state = waiting("one");
+    expect(takeBack(state, 1)).toBe(state.tabs[0]);
   });
 });
 
@@ -759,5 +807,26 @@ describe("session spending and rewinds", () => {
       messages: [link],
     });
     expect(state.tabs[0].messages[0].link?.outcome).toBe("withdrawn");
+  });
+
+  it("comes back with nothing running or waiting, if the app went down mid-turn", () => {
+    const messages = [
+      toolCallMessage("c1", "execute", "npm test", "in_progress"),
+      toolCallMessage("c2", "read", "a.ts", "completed"),
+      approvalMessage("Run it?", { requestId: "r1", options: [] }),
+      questionMessage("Which one?", "r2", []),
+    ];
+    const [running, done, approval, question] = reduce(open(initialState, "t1", "/a"), {
+      type: "chat/transcriptLoaded",
+      tabId: "t1",
+      sessionId: "h1",
+      messages,
+    }).tabs[0].messages;
+    expect([running.toolCall?.status, done.toolCall?.status]).toEqual([
+      "failed",
+      "completed",
+    ]);
+    expect(approval.approval?.cancelled).toBe(true);
+    expect(question.question?.cancelled).toBe(true);
   });
 });

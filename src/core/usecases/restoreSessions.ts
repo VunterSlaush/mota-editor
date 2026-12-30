@@ -7,6 +7,7 @@ import type { TabState } from "../state/appState";
 import { tabById } from "../state/appState";
 import type { Store } from "../state/store";
 import { agentServers } from "./agentServers";
+import { reopenedMessages } from "./reopenedMessages";
 import { warmTab } from "./warmSessions";
 
 /** Said once the agent has the conversation back in memory. */
@@ -76,10 +77,11 @@ async function restoreTab(
     type: "chat/transcriptLoaded",
     tabId,
     sessionId,
-    messages: withoutLaunchNotes(transcript.messages).map((message, index) => ({
-      ...message,
-      id: `${sessionId}-${index}`,
-    })),
+    messages: reopenedMessages({
+      ...transcript,
+      id: sessionId,
+      messages: withoutLaunchNotes(transcript.messages),
+    }),
     plan: transcript.plan,
     planMarkdown: planMarkdown ?? undefined,
     providerSessionId: transcript.providerSessionId,

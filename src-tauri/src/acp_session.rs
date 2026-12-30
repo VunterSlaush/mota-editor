@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 // Locks recover from poisoning: the guarded state (session maps,
@@ -20,7 +21,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 use crate::fs_confine::confine_to_project;
 use crate::runner;
@@ -144,7 +145,12 @@ pub struct AcpSession {
     /// `session/new`, replaced when a saved session is loaded (resume).
     session_id: Mutex<String>,
     child: Mutex<Option<Child>>,
-    stdin: tokio::sync::Mutex<ChildStdin>,
+    /// None once the session is shut down. An agent takes its input ending
+    /// as its leave, and stays for as long as it is held open.
+    stdin: tokio::sync::Mutex<Option<ChildStdin>>,
+    /// Wakes the reader when the session is shut down, so that what the tab
+    /// is told about it comes before the next agent has its say.
+    let_go: Notify,
     next_id: AtomicI64,
     pending: Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>,
     pending_permissions: Mutex<Vec<i64>>,
@@ -279,6 +285,14 @@ impl AcpSessions {
         );
     }
 
+    /// Take that back, unless the tab has moved on to another since.
+    fn forget_recovery(&self, tab_id: &str, session_id: &str) {
+        let mut recovery = self.recovery.lock().unwrap_or_else(PoisonError::into_inner);
+        if recovery.get(tab_id).is_some_and(|r| r.session_id == session_id) {
+            recovery.remove(tab_id);
+        }
+    }
+
     /// The session id to try restoring for this tab+provider, if any.
     fn recoverable_session(&self, tab_id: &str, provider_id: &str) -> Option<String> {
         let recovery = self.recovery.lock().unwrap_or_else(PoisonError::into_inner);
@@ -312,6 +326,41 @@ impl AcpSessions {
 }
 
 impl AcpSession {
+    fn new(provider_id: &str, spec: &SessionSpec, child: Child, stdin: ChildStdin) -> Self {
+        Self {
+            provider_id: provider_id.to_owned(),
+            project_path: spec.project_path.clone(),
+            subtask: spec.subtask.clone(),
+            model: spec.model.clone(),
+            effort: spec.effort.clone(),
+            mcp_servers: spec.mcp_servers.clone(),
+            session_id: Mutex::new(String::new()),
+            child: Mutex::new(Some(child)),
+            stdin: tokio::sync::Mutex::new(Some(stdin)),
+            let_go: Notify::new(),
+            next_id: AtomicI64::new(0),
+            pending: Mutex::new(HashMap::new()),
+            pending_permissions: Mutex::new(Vec::new()),
+            pending_questions: Mutex::new(Vec::new()),
+            pending_links: Mutex::new(Vec::new()),
+            children: Mutex::new(Children::default()),
+            current_turn: Mutex::new(None),
+            bypass: AtomicBool::new(false),
+            auto: AtomicBool::new(false),
+            native_auto: AtomicBool::new(false),
+            plan_mode: AtomicBool::new(false),
+            turn_active: AtomicBool::new(false),
+            has_conversation: AtomicBool::new(false),
+            dead: AtomicBool::new(false),
+            replaying: AtomicBool::new(false),
+            capture: Mutex::new(None),
+            caps: Mutex::new(acp::AgentCaps::default()),
+            available_modes: Mutex::new(Vec::new()),
+            stderr_tail: Mutex::new(VecDeque::new()),
+            terminals: crate::terminal::TerminalManager::default(),
+        }
+    }
+
     fn request_id(&self) -> i64 {
         self.next_id.fetch_add(1, Ordering::SeqCst)
     }
@@ -402,6 +451,7 @@ impl AcpSession {
         let mut line = message.to_string();
         line.push('\n');
         let mut stdin = self.stdin.lock().await;
+        let stdin = stdin.as_mut().ok_or("Session closed.")?;
         stdin
             .write_all(line.as_bytes())
             .await
@@ -431,6 +481,13 @@ impl AcpSession {
             })
     }
 
+    /// Close the running turn. True for the first to do so, who is the one
+    /// to tell the tab: told twice, it takes the second for the end of the
+    /// turn it has started since.
+    fn end_turn(&self) -> bool {
+        self.turn_active.swap(false, Ordering::SeqCst)
+    }
+
     fn shutdown(&self) {
         self.dead.store(true, Ordering::SeqCst);
         for (_, tx) in self.pending.lock().unwrap_or_else(PoisonError::into_inner).drain() {
@@ -438,9 +495,15 @@ impl AcpSession {
         }
         // Commands the agent started must not outlive it.
         self.terminals.kill_all();
-        if let Some(mut child) = self.child.lock().unwrap_or_else(PoisonError::into_inner).take() {
-            let _ = child.start_kill();
+        // Held by a write only if the agent has stopped reading, and then
+        // it would not notice this either.
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            stdin.take();
         }
+        if let Some(child) = self.child.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            runner::see_off(child);
+        }
+        self.let_go.notify_one();
     }
 }
 
@@ -541,7 +604,9 @@ pub async fn start_turn(
     let session_for_task = Arc::clone(&session);
     tauri::async_runtime::spawn(async move {
         let result = session_for_task.call(prompt, id).await;
-        session_for_task.turn_active.store(false, Ordering::SeqCst);
+        if !session_for_task.end_turn() {
+            return; // the agent died, and the reader has told the tab so
+        }
         let mut current = session_for_task.current_turn.lock().unwrap_or_else(PoisonError::into_inner);
         if *current == Some(id) {
             *current = None;
@@ -614,6 +679,36 @@ const CANCEL_GRACE: Duration = Duration::from_secs(8);
 /// even if the agent never responds.
 pub async fn cancel_turn(sessions: &AcpSessions, tab_id: &str) {
     let Some(session) = sessions.get(tab_id) else { return };
+    stop_within(&session, CANCEL_GRACE).await;
+}
+
+async fn stop_within(session: &Arc<AcpSession>, grace: Duration) {
+    // An agent that has stopped reading takes no message, and would keep
+    // the one who pressed Stop waiting for as long as it lives.
+    if tokio::time::timeout(grace, call_off(session)).await.is_err() {
+        session.shutdown();
+        return;
+    }
+
+    // Watchdog: an agent that has not even acknowledged the stop by now is
+    // stuck, and would not hear the next prompt either. Shutting it down
+    // ends the turn, and the next prompt takes the conversation back up in
+    // a fresh one.
+    let cancelled_turn = *session.current_turn.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(turn_id) = cancelled_turn {
+        let session = Arc::clone(session);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(grace).await;
+            if *session.current_turn.lock().unwrap_or_else(PoisonError::into_inner) != Some(turn_id) {
+                return; // resolved normally in the meantime
+            }
+            session.shutdown();
+        });
+    }
+}
+
+/// Tell the agent to stop, and that nothing it waits for will be answered.
+async fn call_off(session: &AcpSession) {
     let pending: Vec<i64> = session.pending_permissions.lock().unwrap_or_else(PoisonError::into_inner).drain(..).collect();
     for id in pending {
         let _ = session.write_message(&acp::permission_cancelled_response(id)).await;
@@ -627,22 +722,6 @@ pub async fn cancel_turn(sessions: &AcpSessions, tab_id: &str) {
     let _ = session
         .write_message(&acp::cancel_notification(&session.sid()))
         .await;
-
-    // Watchdog: if the cancelled prompt's response never arrives, fail
-    // its pending call so `turn_active` clears and the tab stays usable.
-    let cancelled_turn = *session.current_turn.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(turn_id) = cancelled_turn {
-        let session = Arc::clone(&session);
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(CANCEL_GRACE).await;
-            if *session.current_turn.lock().unwrap_or_else(PoisonError::into_inner) != Some(turn_id) {
-                return; // resolved normally in the meantime
-            }
-            if let Some(tx) = session.pending.lock().unwrap_or_else(PoisonError::into_inner).remove(&turn_id) {
-                let _ = tx.send(Err("Cancelled.".to_owned()));
-            }
-        });
-    }
 }
 
 /// Deliver the user's answer to a pending permission request.
@@ -1088,9 +1167,11 @@ async fn boot_agent(
     spec: &SessionSpec,
     emit_stages: bool,
 ) -> Result<Arc<AcpSession>, AcpStartError> {
-    let SessionSpec { project_path, model, effort, mcp_servers, subtask } = spec;
-    let spawned =
-        spawn_agent(provider_id, project_path, model.as_deref(), effort.as_deref())?;
+    let neutral_folder = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| AcpStartError::Failed(e.to_string()))?;
+    let spawned = spawn_agent(provider_id, spec, &neutral_folder)?;
     let SpawnedAgent { mut child, install_hint, via_npx } = spawned;
     let stdin = child.stdin.take().expect("stdin piped");
     let stdout = child.stdout.take().expect("stdout piped");
@@ -1100,37 +1181,7 @@ async fn boot_agent(
         emit_stage(app, tab_id, if via_npx { "installing" } else { "booting" });
     }
 
-    let session = Arc::new(AcpSession {
-        provider_id: provider_id.to_owned(),
-        project_path: project_path.clone(),
-        subtask: subtask.clone(),
-        model: model.clone(),
-        effort: effort.clone(),
-        mcp_servers: mcp_servers.clone(),
-        session_id: Mutex::new(String::new()),
-        child: Mutex::new(Some(child)),
-        stdin: tokio::sync::Mutex::new(stdin),
-        next_id: AtomicI64::new(0),
-        pending: Mutex::new(HashMap::new()),
-        pending_permissions: Mutex::new(Vec::new()),
-        pending_questions: Mutex::new(Vec::new()),
-        pending_links: Mutex::new(Vec::new()),
-        children: Mutex::new(Children::default()),
-        current_turn: Mutex::new(None),
-        bypass: AtomicBool::new(false),
-        auto: AtomicBool::new(false),
-        native_auto: AtomicBool::new(false),
-        plan_mode: AtomicBool::new(false),
-        turn_active: AtomicBool::new(false),
-        has_conversation: AtomicBool::new(false),
-        dead: AtomicBool::new(false),
-        replaying: AtomicBool::new(false),
-        capture: Mutex::new(None),
-        caps: Mutex::new(acp::AgentCaps::default()),
-        available_modes: Mutex::new(Vec::new()),
-        stderr_tail: Mutex::new(VecDeque::new()),
-        terminals: crate::terminal::TerminalManager::default(),
-    });
+    let session = Arc::new(AcpSession::new(provider_id, spec, child, stdin));
 
     spawn_reader(app.clone(), tab_id.to_owned(), Arc::clone(&session), stdout);
     spawn_stderr_reader(app, provider_id, Arc::clone(&session), stderr);
@@ -1355,12 +1406,25 @@ pub async fn load_native_session(
             );
         }
     }
-    let session = ensure_session(&app, sessions, tab_id, provider_id, spec)
-        .await
-        .map_err(AcpStartError::into_message)?;
     // `prefer_resume` is only set when the caller has a transcript of
     // its own to show — resume skips the replay, so without one the
     // conversation would come back as a blank screen.
+    //
+    // With no agent here yet, the new one begins in that conversation.
+    // Asked afterwards it would already have begun an empty one, and a
+    // process of a hundred megabytes stays behind for each of those.
+    if prefer_resume && sessions.get(tab_id).is_none() {
+        sessions.record_recovery(tab_id, provider_id, session_id);
+    }
+    let session = ensure_session(&app, sessions, tab_id, provider_id, spec).await.map_err(|e| {
+        // The tab is told that it is not in that conversation, so its next
+        // prompt must not land in it.
+        sessions.forget_recovery(tab_id, session_id);
+        e.into_message()
+    })?;
+    if prefer_resume && session.sid() == session_id {
+        return Ok(false);
+    }
     if prefer_resume && try_resume(&session, session_id, &spec.project_path).await {
         session.has_conversation.store(true, Ordering::SeqCst);
         adopt_session(&app, tab_id, &session, session_id.to_owned());
@@ -1398,11 +1462,13 @@ struct SpawnedAgent {
 /// return the first child that spawns, with the install hint for errors.
 /// stderr is always piped — the caller must drain it (an undrained pipe
 /// eventually blocks the agent mid-write).
+///
+/// `neutral_folder` is where `npx` runs. In a project it would take the
+/// project's own copy of the adapter, and its `.npmrc`, over the real one.
 fn spawn_agent(
     provider_id: &str,
-    project_path: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
+    spec: &SessionSpec,
+    neutral_folder: &Path,
 ) -> Result<SpawnedAgent, AcpStartError> {
     let candidates = acp::agent_commands(provider_id);
     let install_hint = candidates
@@ -1420,14 +1486,18 @@ fn spawn_agent(
         if runner::resolve_program(&candidate.program).is_none() {
             continue;
         }
+        let via_npx = candidate.program == "npx";
         let mut command = runner::os_command(&candidate.program, &candidate.args);
+        runner::lead_a_group(&mut command);
         command
-            .current_dir(project_path)
+            .current_dir(if via_npx { neutral_folder } else { Path::new(&spec.project_path) })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        for (key, value) in acp::agent_env(provider_id, model, effort) {
+        for (key, value) in
+            acp::agent_env(provider_id, spec.model.as_deref(), spec.effort.as_deref())
+        {
             command.env(key, value);
         }
         match command.spawn() {
@@ -1435,7 +1505,7 @@ fn spawn_agent(
                 return Ok(SpawnedAgent {
                     child,
                     install_hint,
-                    via_npx: candidate.program == "npx",
+                    via_npx,
                 })
             }
             Err(e) => last_error = Some(e),
@@ -1663,11 +1733,20 @@ fn spawn_reader(
 ) {
     tauri::async_runtime::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        loop {
+            let line = tokio::select! {
+                biased;
+                () = session.let_go.notified() => break,
+                line = lines.next_line() => line,
+            };
+            let Ok(Some(line)) = line else { break };
             handle_line(&app, &tab_id, &session, &line).await;
         }
-        // Agent process ended.
-        if session.turn_active.swap(false, Ordering::SeqCst) {
+        // Shut down on purpose, it is no news to anyone: the turn, if there
+        // was one, ends with the call that waits for it.
+        let died = !session.dead.load(Ordering::SeqCst);
+        if died && session.end_turn() {
+            clear_running_turn(&app, &tab_id);
             let tail = session.stderr_tail_text();
             runner::emit(
                 &app,
@@ -1716,6 +1795,9 @@ fn spawn_reader(
         // to the next caller (history list, next turn) and can only fail
         // or hang them into a timeout.
         app.state::<AcpSessions>().evict(&tab_id, &session);
+        // Whatever it still says while it leaves is taken and dropped: a
+        // closed pipe could stop it from writing the conversation down.
+        while let Ok(Some(_)) = lines.next_line().await {}
     });
 }
 
@@ -1954,6 +2036,73 @@ async fn handle_line(app: &AppHandle, tab_id: &str, session: &Arc<AcpSession>, l
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session on a shell script that stands in for the agent.
+    #[cfg(unix)]
+    fn session_on(script: &str) -> (AcpSession, u32) {
+        let mut command = runner::os_command("sh", &["-c".to_owned(), script.to_owned()]);
+        runner::lead_a_group(&mut command);
+        let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+        let (stdin, pid) = (child.stdin.take().unwrap(), child.id().unwrap());
+        (AcpSession::new("claude", &SessionSpec::default(), child, stdin), pid)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_that_is_let_go_of_leaves_while_its_session_is_still_held() {
+        let (session, pid) = session_on("cat > /dev/null");
+        assert!(runner::is_running(pid).await);
+        session.shutdown();
+        assert!(runner::ends_soon(pid).await);
+        assert_eq!(
+            session.write_message(&Value::Null).await,
+            Err("Session closed.".to_owned())
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_end_of_a_turn_is_told_by_one_only() {
+        let (session, _) = session_on("cat > /dev/null");
+        session.turn_active.store(true, Ordering::SeqCst);
+        assert!(session.end_turn());
+        assert!(!session.end_turn());
+        session.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_that_has_stopped_reading_can_be_stopped() {
+        let (session, _) = session_on("sleep 60");
+        let session = Arc::new(session);
+        let stuck = Arc::clone(&session);
+        // More than a pipe holds, so the write never gets to its end.
+        let write = tokio::spawn(async move {
+            stuck.write_message(&Value::String("x".repeat(1 << 20))).await
+        });
+        while session.stdin.try_lock().is_ok() {
+            tokio::task::yield_now().await;
+        }
+
+        let stop = stop_within(&session, Duration::from_millis(50));
+        assert!(tokio::time::timeout(Duration::from_secs(2), stop).await.is_ok());
+        assert!(session.dead.load(Ordering::SeqCst));
+
+        runner::end_those_leaving().await;
+        assert!(write.await.unwrap().is_err());
+    }
+
+    #[test]
+    fn a_conversation_that_could_not_be_taken_up_is_not_come_back_to() {
+        let sessions = AcpSessions::default();
+        sessions.record_recovery("t1", "claude", "old");
+        sessions.forget_recovery("t1", "old");
+        assert_eq!(sessions.recoverable_session("t1", "claude"), None);
+
+        sessions.record_recovery("t1", "claude", "since");
+        sessions.forget_recovery("t1", "old");
+        assert_eq!(sessions.recoverable_session("t1", "claude").as_deref(), Some("since"));
+    }
 
     #[tokio::test]
     async fn a_turn_just_stopped_is_waited_for_but_not_for_ever() {

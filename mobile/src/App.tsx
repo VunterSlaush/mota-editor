@@ -1,15 +1,8 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertsScreen } from "./AlertsScreen";
 import { ChatScreen } from "./ChatScreen";
-import { type Draft, EMPTY_DRAFT } from "./Composer";
 import type { Computers } from "./computers";
+import { Drafts } from "./drafts";
 import { FolderScreen } from "./FolderScreen";
 import { Fleet, type Followed } from "./fleet";
 import { HomeScreen } from "./HomeScreen";
@@ -28,8 +21,7 @@ export function App({ computers }: { computers: Computers }) {
   const [alertsId, setAlertsId] = useState<string | null>(null);
   const open = followed.find(({ now }) => openTabOf(now));
   const isChatOpen = open !== undefined;
-  // Half-written prompts, so that looking at another tab costs none.
-  const drafts = useRef(new Map<string, Draft>());
+  const [drafts] = useState(() => new Drafts());
 
   useEffect(() => {
     void fleet.start().finally(() => setIsReady(true));
@@ -57,13 +49,7 @@ export function App({ computers }: { computers: Computers }) {
     );
   }
   if (open) {
-    return (
-      <OpenChat
-        followed={open}
-        drafts={drafts.current}
-        isOneOfMany={followed.length > 1}
-      />
-    );
+    return <OpenChat followed={open} drafts={drafts} isOneOfMany={followed.length > 1} />;
   }
   const alerting = followed.find(({ follower }) => follower.id === alertsId);
   if (alerting) {
@@ -89,7 +75,7 @@ const openTabOf = ({ tabs, openTabId }: Followed["now"]) =>
 
 interface OpenChatProps {
   readonly followed: Followed;
-  readonly drafts: Map<string, Draft>;
+  readonly drafts: Drafts;
   /** Then it says which computer this is. */
   readonly isOneOfMany: boolean;
 }
@@ -98,12 +84,6 @@ function OpenChat({ followed: { follower, now }, drafts, isOneOfMany }: OpenChat
   const tab = openTabOf(now);
   // Two computers can have the same project open, under the same id.
   const key = `${follower.id} ${tab?.id}`;
-  const keepDraft = useCallback(
-    (draft: Draft) => {
-      drafts.set(key, draft);
-    },
-    [drafts, key],
-  );
   if (!tab) return null;
   const canOpenFiles = now.accepts.includes("open") && now.accepts.includes("find");
   return (
@@ -117,8 +97,9 @@ function OpenChat({ followed: { follower, now }, drafts, isOneOfMany }: OpenChat
       library={canOpenFiles ? follower.library : null}
       takesFiles={now.accepts.includes("file")}
       listsCommands={now.accepts.includes("commands")}
-      draft={drafts.get(key) ?? EMPTY_DRAFT}
-      onDraft={keepDraft}
+      givesBack={now.accepts.includes("unqueue")}
+      drafts={drafts}
+      chatKey={key}
       ask={follower.ask}
       onRefusalRead={(id) => follower.refusalRead(id)}
       onBack={() => follower.openTab(null)}

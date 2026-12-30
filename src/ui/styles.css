@@ -176,6 +176,39 @@ body {
   color: var(--text);
 }
 
+.env-banner button,
+.display-guard button {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.env-banner button {
+  margin-left: 10px;
+}
+
+/* ---- What stands in for something that could not be drawn ---- */
+.display-guard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.display-guard p {
+  margin: 0;
+}
+
 /* ---- Tab bar ---- */
 .tab-bar {
   display: flex;
@@ -4983,7 +5016,9 @@ body {
   color: var(--text);
 }
 
+.queued-item__edit,
 .queued-item__remove {
+  display: inline-flex;
   flex: none;
   border: none;
   background: transparent;
@@ -4991,6 +5026,10 @@ body {
   font-size: 14px;
   cursor: pointer;
   padding: 0 2px;
+}
+
+.queued-item__edit:hover {
+  color: var(--accent);
 }
 
 .queued-item__remove:hover {

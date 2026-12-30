@@ -171,10 +171,14 @@ restarts in one JSON file in the OS app-config directory (see
 `workspace_file.rs`). The backend treats the payload as opaque; its schema
 is owned by the frontend core (`PersistedWorkspace`). Chat messages are
 deliberately not persisted there — the provider session id is what lets a
-conversation resume.
+conversation resume. The file as it was at the last start is kept next to it;
+one that cannot be read is set aside, never written over.
 
-The conversation itself is written to session history after every turn
-(`history_file.rs`, one file per chat). It carries two ids: ours, which
+The conversation itself is written to session history while a turn runs — with
+the prompt, every half a minute, and before a wait for the user — and at its end
+(`history_file.rs`, one file per chat). A chat last written in the middle of a
+turn says so (`unfinished`). When a save fails, the user is told
+(`usecases/reportedSaves.ts`). It carries two ids: ours, which
 names the file, and the provider's, which names the agent's own session.
 Both are needed — the History panel lists our transcripts and the agent's
 sessions together, and only the provider id can tell when a row from each

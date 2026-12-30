@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { PhoneMessage, PhoneQuestion } from "../../src/core/entities/remote";
+import {
+  type PhoneMessage,
+  type PhoneQuestion,
+  takenBackFileId,
+} from "../../src/core/entities/remote";
 import type { ReadPart } from "./computers";
 import { bytesOf, Library } from "./library";
 
@@ -78,6 +82,26 @@ describe("Library", () => {
     const created = library.createFolder("/work", "shop");
     library.heard({ type: "answer", id: asked[0].id, refused: "It is there already." });
     await expect(created).rejects.toThrow("It is there already.");
+  });
+
+  it("takes a prompt back with its files, or passes on why it cannot", async () => {
+    const prompt = { text: "then test it", files: ["a.csv", "b.png"] };
+    const taken = library.takeBack("t1", 1, prompt);
+    const gone = library.takeBack("t1", 0, { text: "first" });
+    expect(asked).toMatchObject([
+      { type: "unqueue", tabId: "t1", index: 1, text: "then test it" },
+      { type: "unqueue", tabId: "t1", index: 0, text: "first" },
+    ]);
+    library.heard({ type: "answer", id: asked[0].id });
+    library.heard({ type: "answer", id: asked[1].id, refused: "Too late." });
+    expect(await taken).toEqual({
+      text: "then test it",
+      files: [
+        { id: takenBackFileId(asked[0].id, 0), name: "a.csv" },
+        { id: takenBackFileId(asked[0].id, 1), name: "b.png" },
+      ],
+    });
+    await expect(gone).rejects.toThrow("Too late.");
   });
 
   it("passes on why a file cannot be opened", async () => {

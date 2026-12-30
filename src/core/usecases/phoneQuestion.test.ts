@@ -123,8 +123,15 @@ describe("AnswerPhoneQuestion", () => {
       questions.answer({ type: "folder", id: "q1", path });
 
     it("shows the one it is asked for", async () => {
-      const folder = { path: "/work", folders: [], files: [] };
+      const folder = { path: "/work", folders: [], files: [], trusted: false };
       expect(await look("/work")).toEqual({ type: "folder", id: "q1", folder });
+    });
+
+    it("says of a folder whether the user vouched for it", async () => {
+      const patch = { trustedFolders: ["/work/site"] };
+      store.dispatch({ type: "settings/changed", patch });
+      expect(await look("/work/site")).toMatchObject({ folder: { trusted: true } });
+      expect(await look("/work/found")).toMatchObject({ folder: { trusted: false } });
     });
 
     it("begins where the projects are", async () => {

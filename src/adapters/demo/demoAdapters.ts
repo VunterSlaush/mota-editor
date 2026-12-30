@@ -62,6 +62,7 @@ import type {
   FolderPicker,
   PastedImageStore,
   PersistedWorkspace,
+  TrustPrompt,
   WorkspaceStore,
 } from "../../core/ports/workspacePort";
 import type {
@@ -409,6 +410,13 @@ export class DemoFolderPicker implements FolderPicker {
   async pickFolder(): Promise<string | null> {
     this.count += 1;
     return `/demo/project-${this.count}`;
+  }
+}
+
+/** There is nothing in a demo folder to be wary of. */
+export class DemoTrustPrompt implements TrustPrompt {
+  async ask(): Promise<boolean> {
+    return true;
   }
 }
 

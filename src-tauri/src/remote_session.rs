@@ -139,6 +139,15 @@ impl Switchboard {
     /// take half a minute to be noticed as gone.
     fn connect(self: &Arc<Self>, link: Link) {
         let phone = PairedPhone::from(&link.peer);
+        // Held until the phone is on every list, as `forget` holds it until
+        // it is on none.
+        let mut links = lock(&self.links);
+        // It was paired when it knocked. It can hold up its own welcome for
+        // as long as it likes, and be removed meanwhile.
+        if !self.computer.paired_phones().contains(&link.peer.id) {
+            link.monitor.close();
+            return;
+        }
         if let Err(e) = self.book.remember(&phone) {
             eprintln!("remote control: could not save the list of phones: {e}");
         }
@@ -147,9 +156,10 @@ impl Switchboard {
             outbox: outbox.clone(),
             monitor: link.monitor.clone(),
         };
-        if let Some(old) = lock(&self.links).insert(phone.id.clone(), open) {
+        if let Some(old) = links.insert(phone.id.clone(), open) {
             old.monitor.close();
         }
+        drop(links);
         (self.tell)(RemoteEvent::Connected {
             phone: phone.clone(),
         });
@@ -193,10 +203,11 @@ impl Switchboard {
     }
 
     fn forget(&self, phone_id: &str) -> Result<(), String> {
+        let mut links = lock(&self.links);
         if let Ok(key) = phone_id.parse() {
             self.computer.forget_phone(key);
         }
-        if let Some(open) = lock(&self.links).remove(phone_id) {
+        if let Some(open) = links.remove(phone_id) {
             open.monitor.close();
         }
         self.book
@@ -526,6 +537,17 @@ mod tests {
         assert!(scanning.await.unwrap().is_err());
         assert!(scene.come_back().await.is_err());
         assert!(scene.switchboard.book.phones().is_empty());
+    }
+
+    #[tokio::test]
+    async fn whoever_is_removed_while_being_let_in_stays_out() {
+        let mut scene = a_scene().await;
+        // Its other end is the computer, which is on no list of phones.
+        let link = scene.pair().await;
+        let nobody = link.peer.id.to_string();
+        scene.switchboard.connect(link);
+        assert!(!lock(&scene.switchboard.links).contains_key(&nobody));
+        assert_eq!(scene.switchboard.book.phones(), [scene.paired_phone()]);
     }
 
     #[tokio::test]

@@ -76,6 +76,9 @@ export interface RemoteFolder {
   readonly parent?: string;
   readonly folders: readonly { readonly name: string; readonly path: string }[];
   readonly files: readonly string[];
+  /** Whether it can be opened without asking the user about it (ADR-0033).
+   *  Left out by a computer that never asks. */
+  readonly trusted?: boolean;
 }
 
 export interface GuardedWork {
@@ -167,6 +170,15 @@ export type PhoneCommand =
       readonly data: string;
     }
   | { readonly type: "stop"; readonly id: string; readonly tabId: string }
+  /** Takes a prompt out of the queue, to be edited on the phone. */
+  | {
+      readonly type: "unqueue";
+      readonly id: string;
+      readonly tabId: string;
+      readonly index: number;
+      /** Tells it from the one that has moved into its place since. */
+      readonly text: string;
+    }
   | {
       readonly type: "approve";
       readonly id: string;
@@ -190,7 +202,13 @@ export type PhoneCommand =
       readonly action: "accept" | "decline";
     }
   /** Opens a folder in a tab of its own, or goes to the tab it has. */
-  | { readonly type: "openProject"; readonly id: string; readonly path: string }
+  | {
+      readonly type: "openProject";
+      readonly id: string;
+      readonly path: string;
+      /** The user was asked on the phone, and vouches for the folder. */
+      readonly trusted?: true;
+    }
   | {
       readonly type: "createFolder";
       readonly id: string;
@@ -203,6 +221,13 @@ export type PhoneCommand =
       readonly id: string;
       readonly want: AlertsWanted;
     };
+
+/**
+ * What a file of a prompt goes by once `unqueue` took it back. The computer
+ * has the file already, and the phone never learns its path.
+ */
+export const takenBackFileId = (commandId: string, index: number) =>
+  `${commandId}/${index}`;
 
 const ALERTS_WANTED = ["on", "off", "test"] as const;
 export type AlertsWanted = (typeof ALERTS_WANTED)[number];
@@ -240,6 +265,7 @@ export const PHONE_REQUESTS: readonly PhoneRequest[] = [
   "send",
   "file",
   "stop",
+  "unqueue",
   "approve",
   "reply",
   "link",
@@ -290,7 +316,8 @@ export function phoneMessage(raw: unknown): PhoneMessage | null {
     return path === null || typeof path === "string" ? { type, id, path } : null;
   }
   if (type === "openProject") {
-    return isText(from.path) ? { type, id, path: from.path } : null;
+    const vouch = from.trusted === true ? { trusted: true as const } : {};
+    return isText(from.path) ? { type, id, path: from.path, ...vouch } : null;
   }
   if (type === "createFolder") {
     const { within, name } = from;
@@ -313,6 +340,11 @@ export function phoneMessage(raw: unknown): PhoneMessage | null {
     return typeof from.text === "string" ? { type, id, tabId, text: from.text } : null;
   }
   if (type === "stop" || type === "commands") return { type, id, tabId };
+  if (type === "unqueue") {
+    const { index, text } = from;
+    const isOne = isPlace(index) && typeof text === "string";
+    return isOne ? { type, id, tabId, index, text } : null;
+  }
   if (!isText(requestId)) return null;
   const card = { id, tabId, requestId };
   if (type === "approve") {
@@ -343,6 +375,10 @@ function prompt(
 
 function isText(value: unknown): value is string {
   return typeof value === "string" && value !== "";
+}
+
+function isPlace(value: unknown): value is number {
+  return Number.isInteger(value) && Number(value) >= 0;
 }
 
 function isAnswers(value: unknown): value is Readonly<Record<string, string>> {

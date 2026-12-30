@@ -15,6 +15,7 @@ import type { TabState } from "../state/appState";
 import { tabById } from "../state/appState";
 import type { Store } from "../state/store";
 import { agentServers } from "./agentServers";
+import { reopenedMessages } from "./reopenedMessages";
 import { startNewChat } from "./startNewChat";
 import type { WorktreeItem } from "./worktrees";
 
@@ -539,10 +540,7 @@ export class SessionHistory {
         replayed || !localCopy
           ? replay.messages
           : [
-              ...localCopy.messages.map((m, index) => ({
-                ...m,
-                id: `${historyId}-${index}`,
-              })),
+              ...reopenedMessages({ ...localCopy, id: historyId }),
               ...replay.messages, // the "Resumed" note (and any stragglers)
             ];
       this.store.dispatch({
@@ -596,10 +594,6 @@ export class SessionHistory {
       .catch(() => null);
     if (!transcript) return;
 
-    const messages = transcript.messages.map((m, index) => ({
-      ...m,
-      id: `${sessionId}-${index}`,
-    }));
     // The plan is stored as a PATH — read the content back from disk.
     const planMarkdown = transcript.planFilePath
       ? await this.transcriptStore
@@ -612,7 +606,7 @@ export class SessionHistory {
       tabId,
       sessionId,
       messages: [
-        ...messages,
+        ...reopenedMessages({ ...transcript, id: sessionId }),
         infoMessage(
           "Loaded from history — the agent starts fresh and doesn't have this conversation in memory.",
         ),

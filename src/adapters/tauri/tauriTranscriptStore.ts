@@ -7,15 +7,16 @@ import type {
   TranscriptMeta,
   TranscriptStore,
 } from "../../core/ports/transcriptStore";
+import { InTurn } from "./inTurn";
 
 /** Interface adapter — session-history persistence via the Rust backend. */
 export class TauriTranscriptStore implements TranscriptStore {
+  private readonly saves = new InTurn();
+
   async save(projectPath: string, transcript: PersistedTranscript): Promise<void> {
-    await invoke("save_session", {
-      projectPath,
-      id: transcript.id,
-      json: JSON.stringify(transcript),
-    });
+    const { id } = transcript;
+    const json = JSON.stringify(transcript);
+    await this.saves.run(() => invoke("save_session", { projectPath, id, json }));
   }
 
   async list(projectPath: string): Promise<TranscriptMeta[]> {

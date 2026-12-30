@@ -35,6 +35,9 @@ export interface PersistedTranscript {
    * transcripts stay small and plans are never duplicated per session.
    */
   readonly planFilePath?: string;
+  /** Saved while a turn was running. The save at its end leaves it out, so
+   *  on disk it means that the end never came. */
+  readonly unfinished?: true;
 }
 
 export interface TranscriptMeta {

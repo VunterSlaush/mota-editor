@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -258,6 +258,25 @@ struct Grant {
     /// needs-approval — never silently widened.
     permissions: Vec<String>,
     granted_at_epoch_s: u64,
+    /// The folders it was approved in. A name and a list of permissions can
+    /// be copied by any repository; the place on this computer cannot.
+    /// Empty in a file from before this was written down.
+    #[serde(default)]
+    folders: Vec<PathBuf>,
+}
+
+impl Grant {
+    /// Whether this is what the user said yes to. A grant without folders
+    /// stands for what they installed themselves: a project's own has to
+    /// be approved once more.
+    fn covers(&self, manifest: &ExtensionManifest, dir: &Path, origin: ExtensionOrigin) -> bool {
+        let is_the_place = if self.folders.is_empty() {
+            origin == ExtensionOrigin::User
+        } else {
+            self.folders.iter().any(|folder| folder == dir)
+        };
+        is_the_place && self.permissions == permission_strings(manifest)
+    }
 }
 
 fn grants_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -287,10 +306,6 @@ fn permission_strings(manifest: &ExtensionManifest) -> Vec<String> {
         manifest.permissions.iter().map(|p| p.as_str().to_owned()).collect();
     strings.sort();
     strings
-}
-
-fn grant_matches(grant: &Grant, manifest: &ExtensionManifest) -> bool {
-    grant.permissions == permission_strings(manifest)
 }
 
 // ---- Wire descriptors for the frontend ----
@@ -458,7 +473,9 @@ fn describe(
     base.status = match grants.grants.get(&found.dir_name) {
         _ if host.is_quarantined(&found.dir_name) => "crashed".to_owned(),
         None => "needs-approval".to_owned(),
-        Some(grant) if !grant_matches(grant, manifest) => "needs-approval".to_owned(),
+        Some(grant) if !grant.covers(manifest, &found.dir, found.origin) => {
+            "needs-approval".to_owned()
+        }
         Some(grant) if !grant.enabled => "disabled".to_owned(),
         Some(_) => {
             let running = host
@@ -522,7 +539,9 @@ async fn ensure_process(
     let enabled = grants
         .grants
         .get(id)
-        .is_some_and(|g| g.enabled && grant_matches(g, &registered.manifest));
+        .is_some_and(|g| {
+            g.enabled && g.covers(&registered.manifest, &registered.dir, registered.origin)
+        });
     if !enabled {
         return Err(format!("Extension {id} is not enabled"));
     }
@@ -887,21 +906,28 @@ pub async fn extension_enable(
     }
 
     let mut grants = load_grants(&app);
-    let already_consented = grants
-        .grants
-        .get(&id)
-        .is_some_and(|grant| grant_matches(grant, &manifest));
+    let earlier = grants.grants.remove(&id);
+    let already_consented = earlier
+        .as_ref()
+        .is_some_and(|grant| grant.covers(&manifest, &registered.dir, registered.origin));
     if !already_consented {
         let approved = consent_dialog(&app, &registered, &manifest).await?;
         if !approved {
             return Err("Enable cancelled".to_owned());
         }
+        // Whatever runs under this name was started on another approval.
+        if let Some(process) = host.process(&id) {
+            process.shutdown();
+            host.evict(&id, &process);
+        }
     }
+    let permissions = permission_strings(&manifest);
     grants.grants.insert(
         id.clone(),
         Grant {
             enabled: true,
-            permissions: permission_strings(&manifest),
+            folders: approved_folders(earlier, &permissions, &registered.dir),
+            permissions,
             granted_at_epoch_s: SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map(|d| d.as_secs())
@@ -930,6 +956,23 @@ pub async fn extension_enable(
         manifest: Ok(manifest),
     };
     Ok(describe(&host, &grants, &found))
+}
+
+/// Where it is approved now: here, and wherever the same permissions were
+/// approved before. Each worktree of a project has its own copy.
+fn approved_folders(
+    earlier: Option<Grant>,
+    permissions: &[String],
+    dir: &Path,
+) -> Vec<PathBuf> {
+    let mut folders = earlier
+        .filter(|grant| grant.permissions == permissions)
+        .map(|grant| grant.folders)
+        .unwrap_or_default();
+    if !folders.iter().any(|folder| folder == dir) {
+        folders.push(dir.to_owned());
+    }
+    folders
 }
 
 /// The native consent dialog — the one gate a compromised webview
@@ -1147,4 +1190,53 @@ fn tail_chars(text: &str, max: usize) -> String {
         return text.to_owned();
     }
     text.chars().skip(text.chars().count() - max).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(permission: &str) -> ExtensionManifest {
+        let text = format!(
+            r#"{{"name":"prs","displayName":"PRs","version":"1.0.0","protocolVersion":1,"permissions":["{permission}"]}}"#
+        );
+        extension::parse_manifest(&text).expect("a manifest")
+    }
+
+    fn grant(folders: &[&str]) -> Grant {
+        Grant {
+            enabled: true,
+            permissions: vec!["notifications".to_owned()],
+            granted_at_epoch_s: 0,
+            folders: folders.iter().map(PathBuf::from).collect(),
+        }
+    }
+
+    #[test]
+    fn approval_is_for_one_folder_and_one_set_of_permissions() {
+        let approved = grant(&["/work/shop/.mota/extensions/prs"]);
+        let covers = |permission: &str, dir: &str| {
+            approved.covers(&manifest(permission), Path::new(dir), ExtensionOrigin::Project)
+        };
+        assert!(covers("notifications", "/work/shop/.mota/extensions/prs"));
+        assert!(!covers("notifications", "/work/found/.mota/extensions/prs"));
+        assert!(!covers("shell:exec", "/work/shop/.mota/extensions/prs"));
+    }
+
+    #[test]
+    fn an_older_approval_holds_for_what_the_user_installed() {
+        let covers = |origin| grant(&[]).covers(&manifest("notifications"), Path::new("/any"), origin);
+        assert!(covers(ExtensionOrigin::User));
+        assert!(!covers(ExtensionOrigin::Project));
+    }
+
+    #[test]
+    fn copies_in_other_folders_are_approved_one_by_one() {
+        let permissions = vec!["notifications".to_owned()];
+        let folders = |permissions: &[String]| {
+            approved_folders(Some(grant(&["/a"])), permissions, Path::new("/b"))
+        };
+        assert_eq!(folders(&permissions), [Path::new("/a"), Path::new("/b")]);
+        assert_eq!(folders(&["shell:exec".to_owned()]), [Path::new("/b")]);
+    }
 }

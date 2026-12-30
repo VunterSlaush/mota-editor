@@ -41,6 +41,7 @@ export async function persistWorkspace(
   try {
     await store.save(toPersisted(state));
   } catch {
-    // Persistence is best-effort; the session keeps working without it.
+    // The session keeps working without it, and `ReportedWorkspaceStore`
+    // has told the user.
   }
 }

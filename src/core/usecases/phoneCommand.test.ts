@@ -2,17 +2,27 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { PermissionPolicy } from "../entities/agentSettings";
 import { approvalMessage, linkMessage, questionMessage } from "../entities/message";
 import { newProject } from "../entities/project";
-import type { PhoneCommand, RemoteFolder } from "../entities/remote";
+import {
+  type PhoneCommand,
+  type RemoteFolder,
+  takenBackFileId,
+} from "../entities/remote";
 import { defaultSettings, projectDefaults } from "../state/appState";
 import { Store } from "../state/store";
 import { type PhoneActions, RunPhoneCommand } from "./phoneCommand";
+import { LONGEST_TEXT, remoteQueue } from "./remoteView";
 
 /** Writes down what was set in motion, and fails when told to. */
 class RecordingActions implements PhoneActions {
   readonly calls: unknown[][] = [];
   failing = false;
 
-  readonly sendPrompt = this.recorder("send");
+  readonly sendPrompt = {
+    ...this.recorder("send"),
+    removeQueued: (tabId: string, index: number) => {
+      this.calls.push(["unqueue", tabId, index]);
+    },
+  };
   readonly cancelTurn = this.recorder("stop");
   readonly respondPermission = this.recorder("approve");
   readonly respondQuestion = this.recorder("reply");
@@ -157,14 +167,62 @@ describe("RunPhoneCommand", () => {
     expect(actions.calls).toEqual([["stop", "t1"]]);
   });
 
+  describe("taking a prompt back out of the queue", () => {
+    const queue = (prompt: string, attachments: readonly string[] = []) =>
+      store.dispatch({ type: "chat/promptQueued", tabId: "t1", prompt, attachments });
+    const unqueue = (index: number, text: string): PhoneCommand => ({
+      type: "unqueue",
+      id: "c1",
+      tabId: "t1",
+      index,
+      text,
+    });
+
+    it("lets the phone send it again with the files it had", async () => {
+      queue("first");
+      queue("second", ["/work/shop/a.csv", "/tmp/b.png"]);
+      expect(await commands.execute(unqueue(1, "second"))).toBeUndefined();
+
+      const files = [takenBackFileId("c1", 1)]; // one was dropped
+      await commands.execute({ ...send("better"), id: "c2", files });
+      expect(actions.calls).toEqual([
+        ["unqueue", "t1", 1],
+        ["send", "t1", "better", ["/tmp/b.png"]],
+      ]);
+    });
+
+    it("is refused when another one is in that place by now", async () => {
+      queue("second");
+      expect(await commands.execute(unqueue(0, "first"))).toMatch(/no longer waiting/);
+      expect(await commands.execute(unqueue(1, "second"))).toMatch(/no longer waiting/);
+      expect(actions.calls).toEqual([]);
+    });
+
+    it("is refused when the phone has only the beginning of it", async () => {
+      queue("x".repeat(LONGEST_TEXT + 1));
+      const [{ text }] = remoteQueue(store.getState().tabs[0].queued);
+      expect(await commands.execute(unqueue(0, text))).toMatch(/too long/);
+      expect(actions.calls).toEqual([]);
+    });
+  });
+
   it("opens a folder as a tab, if it is there", async () => {
     const open = (path: string) =>
-      commands.execute({ type: "openProject", id: "c1", path });
+      commands.execute({ type: "openProject", id: "c1", path, trusted: true });
     expect(await open("/work/site")).toBeUndefined();
     expect(await open("/gone")).toBe("/gone is not there any more.");
     expect(actions.calls).toEqual([["openProject", "/work/site"]]);
     actions.failing = true;
     expect(await open("/work/site")).toMatch(/could not be opened/);
+  });
+
+  it("opens no folder that nobody vouched for", async () => {
+    const open = { type: "openProject", id: "c1", path: "/work/found" } as const;
+    expect(await commands.execute(open)).toMatch(/whether you trust this folder/);
+    expect(actions.calls).toEqual([]);
+    const patch = { trustedFolders: ["/work/found"] };
+    store.dispatch({ type: "settings/changed", patch });
+    expect(await commands.execute(open)).toBeUndefined();
   });
 
   it("turns alerts on and off, and tries them out", async () => {

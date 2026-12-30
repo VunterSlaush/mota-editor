@@ -4,6 +4,7 @@ import {
   ClipboardText,
   Gauge,
   Paperclip,
+  PencilSimple,
   Plus,
   Question,
   Robot,
@@ -82,6 +83,8 @@ interface Props {
   attachments: readonly string[];
   onDraftChange: (draft: string, attachments: readonly string[]) => void;
   queued: readonly { prompt: string; attachments: readonly string[] }[];
+  /** Back into the draft, and out of the queue. */
+  onEditQueued: (index: number) => void;
   onRemoveQueued: (index: number) => void;
   placeholder: string;
   commands: readonly CommandInfo[];
@@ -134,6 +137,7 @@ export function Composer({
   attachments,
   onDraftChange,
   queued,
+  onEditQueued,
   onRemoveQueued,
   placeholder,
   commands,
@@ -284,6 +288,11 @@ export function Composer({
     inputRef.current?.focus();
   };
 
+  const editQueued = (index: number) => {
+    onEditQueued(index);
+    inputRef.current?.focus();
+  };
+
   const attach = async () => {
     const picked = await onPickFiles();
     if (picked.length === 0) return;
@@ -430,6 +439,15 @@ export function Composer({
               <span className="queued-item__text">
                 <CommandText text={q.prompt} commands={commandNameSet} />
               </span>
+              <button
+                type="button"
+                className="queued-item__edit"
+                title="Edit"
+                aria-label="Edit queued message"
+                onClick={() => editQueued(index)}
+              >
+                <PencilSimple />
+              </button>
               <button
                 type="button"
                 className="queued-item__remove"

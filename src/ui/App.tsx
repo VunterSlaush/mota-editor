@@ -152,6 +152,7 @@ export function App({ context }: { context: AppContext }) {
   // question when the answer is "ask".
   useEffect(() => {
     context.quitApp.guard(setQuitBlockedBy);
+    return () => context.quitApp.stopGuarding();
   }, [context]);
 
   // Ctrl+1…Ctrl+8 jump to a tab by position. Capture phase on the
@@ -374,6 +375,14 @@ export function App({ context }: { context: AppContext }) {
           opens.
         </div>
       )}
+      {state.trouble && (
+        <div className="env-banner" role="alert">
+          {state.trouble}
+          <button type="button" onClick={context.dismissTrouble}>
+            Dismiss
+          </button>
+        </div>
+      )}
       <TabBar
         tabs={state.tabs}
         activeTabId={state.activeTabId}
@@ -433,6 +442,7 @@ export function App({ context }: { context: AppContext }) {
           onDraftChange={(draft, attachments) =>
             context.editDraft.execute(tab.project.id, draft, attachments)
           }
+          onEditQueued={(index) => context.editDraft.takeBack(tab.project.id, index)}
           onRemoveQueued={(index) =>
             context.sendPrompt.removeQueued(tab.project.id, index)
           }

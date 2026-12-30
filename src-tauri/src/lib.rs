@@ -22,6 +22,8 @@ mod phone_files;
 mod phone_folders;
 mod project_files;
 mod provider_probe;
+#[cfg(target_os = "macos")]
+mod quit_menu;
 mod remote_book;
 mod remote_session;
 mod runner;
@@ -58,7 +60,10 @@ pub fn run() {
     // user's agent CLIs aren't installed.
     shell_env::import_login_shell_env();
 
-    remote_view::with_pages(tauri::Builder::default())
+    let builder = remote_view::with_pages(tauri::Builder::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(quit_menu::build).on_menu_event(quit_menu::on_event);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         // The window is built here rather than in tauri.conf.json so a
@@ -199,12 +204,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running mota-editor")
         .run(|app, event| {
-            // Kill agent subprocesses on the way out. `kill_on_drop` is
-            // the fallback, but drops are not guaranteed at process exit
-            // — an explicit shutdown is. (Windows caveat: TerminateProcess
-            // reaches the direct child only; an `npx` shim's node
-            // grandchild can outlive it. A job object would close that —
-            // deliberate follow-up.)
+            // End what was started on the way out. `kill_on_drop` is the
+            // fallback, but drops are not guaranteed at process exit — an
+            // explicit shutdown is.
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
                 app.state::<AcpSessions>().shutdown_all();
@@ -214,6 +216,9 @@ pub fn run() {
                 app.state::<ShellSessions>().kill_all();
                 // So that a phone hears it now, not by waiting in vain.
                 app.state::<RemoteSession>().hang_up_on_exit();
+                // Last, so that the agents had until now to leave by
+                // themselves.
+                tauri::async_runtime::block_on(runner::end_those_leaving());
             }
         });
 }

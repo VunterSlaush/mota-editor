@@ -2,10 +2,11 @@
 //! stdout through the provider's parser, emitting domain events to the
 //! frontend. The only file that touches child processes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use agent_core::{AgentEvent, Provider, TurnCommand};
 use serde::Serialize;
@@ -136,6 +137,78 @@ pub fn os_command(program: &str, args: &[String]) -> Command {
     cmd
 }
 
+/// Make the command the first of a process group of its own, so that
+/// `see_off` reaches whatever it starts. A no-op on Windows, where a process
+/// can be followed to its children without one.
+#[cfg_attr(windows, allow(unused_variables))]
+pub fn lead_a_group(command: &mut Command) {
+    #[cfg(unix)]
+    command.process_group(0);
+}
+
+/// How long a process that was told to leave has to do so. The Claude
+/// adapter takes about three seconds.
+const LEAVING_PATIENCE: Duration = Duration::from_secs(6);
+
+/// The ones that are being given it.
+fn leaving() -> MutexGuard<'static, BTreeSet<u32>> {
+    static LEAVING: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+    LEAVING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Give a process whose input has just been closed the time to put its things
+/// away, and then end it with everything it started. Returns at once.
+///
+/// Killing it right away would reach `npx` alone, and leave the agent behind
+/// it running for as long as Mota does.
+pub fn see_off(child: Child) {
+    let Some(pid) = child.id() else { return };
+    leaving().insert(pid);
+    tauri::async_runtime::spawn(async move {
+        end_within(child, LEAVING_PATIENCE).await;
+        leaving().remove(&pid);
+    });
+}
+
+/// End whatever is still being seen off. For when Mota itself leaves, and
+/// nobody will be there once their time is up.
+pub async fn end_those_leaving() {
+    let pids = std::mem::take(&mut *leaving());
+    for pid in pids {
+        kill_tree(pid).await;
+    }
+}
+
+async fn end_within(mut child: Child, patience: Duration) {
+    let Some(pid) = child.id() else { return };
+    // On Windows a process that is gone no longer leads to its children.
+    let has_left = tokio::time::timeout(patience, child.wait()).await.is_ok();
+    if !has_left || cfg!(unix) {
+        kill_tree(pid).await;
+    }
+    let _ = child.start_kill();
+}
+
+#[cfg(unix)]
+async fn kill_tree(pid: u32) {
+    let group = format!("-{pid}");
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", "--", &group])
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
+#[cfg(windows)]
+async fn kill_tree(pid: u32) {
+    let args = ["/T", "/F", "/PID", &pid.to_string()].map(str::to_owned);
+    let _ = os_command("taskkill", &args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
 /// Pump the child's output through the provider parser until it exits,
 /// then guarantee exactly one `TurnCompleted` reaches the frontend.
 pub async fn stream_turn(
@@ -229,5 +302,61 @@ fn failure_summary(stderr_text: &str) -> String {
         "The agent process exited with an error.".to_owned()
     } else {
         tail
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) async fn is_running(pid: u32) -> bool {
+    let asked = Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .await;
+    asked.is_ok_and(|status| status.success())
+}
+
+/// Far less than an agent is given, so a pass means it was not needed.
+#[cfg(all(test, unix))]
+pub(crate) async fn ends_soon(pid: u32) -> bool {
+    let end = async {
+        while is_running(pid).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(3), end).await.is_ok()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_that_will_not_leave_is_ended_with_what_it_started() {
+        let script = "sleep 60 & echo $!; while :; do sleep 1; done".to_owned();
+        let mut command = os_command("sh", &["-c".to_owned(), script]);
+        lead_a_group(&mut command);
+        let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let started: u32 = lines.next_line().await.unwrap().unwrap().parse().unwrap();
+        let pid = child.id().unwrap();
+
+        end_within(child, Duration::from_millis(100)).await;
+
+        assert!(ends_soon(pid).await);
+        assert!(ends_soon(started).await);
+    }
+
+    #[tokio::test]
+    async fn one_still_being_seen_off_does_not_outlive_mota() {
+        let script = "while :; do sleep 1; done".to_owned();
+        let mut command = os_command("sh", &["-c".to_owned(), script]);
+        lead_a_group(&mut command);
+        let child = command.spawn().unwrap();
+        let pid = child.id().unwrap();
+
+        see_off(child);
+        end_those_leaving().await;
+
+        assert!(ends_soon(pid).await);
     }
 }

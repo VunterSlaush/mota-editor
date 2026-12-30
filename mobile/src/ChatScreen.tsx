@@ -1,14 +1,16 @@
-import { Files, NotePencil } from "@phosphor-icons/react";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { Files, NotePencil, PencilSimple } from "@phosphor-icons/react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { CLEAR_COMMAND } from "../../src/core/entities/command";
 import type {
   RemoteChat,
   RemoteQueuedPrompt,
   RemoteTab,
 } from "../../src/core/entities/remote";
-import { Composer, type Draft } from "./Composer";
+import { DisplayGuard } from "../../src/ui/components/DisplayGuard";
+import { Composer } from "./Composer";
 import { Confirm } from "./Confirm";
 import { chatItems, documentsIn } from "./chatItems";
+import type { Drafts } from "./drafts";
 import { FileScreen } from "./FileScreen";
 import { FilesScreen } from "./FilesScreen";
 import type { Ask } from "./follower";
@@ -30,10 +32,12 @@ interface Props {
   readonly sent: readonly SentCommand[];
   readonly takesFiles: boolean;
   readonly listsCommands: boolean;
+  /** Prompts that wait in the queue, to be edited. */
+  readonly givesBack: boolean;
   /** Null when the computer cannot be asked for files. */
   readonly library: Library | null;
-  readonly draft: Draft;
-  readonly onDraft: (draft: Draft) => void;
+  readonly drafts: Drafts;
+  readonly chatKey: string;
   readonly ask: Ask;
   readonly onRefusalRead: (id: string) => void;
   readonly onBack: () => void;
@@ -91,7 +95,9 @@ interface ChatProps extends Props {
 }
 
 function Chat(props: ChatProps) {
-  const { tab, link, chat, ask, onBack, onOpenFile, onFindFile } = props;
+  const { tab, link, chat, ask, library, drafts, chatKey } = props;
+  const { onBack, onOpenFile, onFindFile } = props;
+  const box = useRef<HTMLTextAreaElement>(null);
   // The same list until it changes: a new one moves the chat to its end.
   const sent = useMemo(
     () =>
@@ -109,6 +115,15 @@ function Chat(props: ChatProps) {
   const sendPrompt = (text: string, files: readonly string[] = []) => {
     lines.stickToEnd();
     ask({ type: "send", tabId: tab.id, text, ...(files.length ? { files } : {}) });
+  };
+  // Only while the computer can answer. Until it does, the prompt has left
+  // the queue and is not in the text box.
+  const canEditQueued = props.givesBack && link.state === "online";
+  const editQueued = async (index: number, prompt: RemoteQueuedPrompt) => {
+    // Not later: iOS brings up the keyboard only during a tap.
+    box.current?.focus();
+    const taken = await library?.takeBack(tab.id, index, prompt);
+    if (taken) drafts.takeBack(chatKey, taken);
   };
   return (
     <main>
@@ -170,7 +185,11 @@ function Chat(props: ChatProps) {
         />
         {tab.status === "busy" && <p className="working">{tab.activity || "Working"}…</p>}
         {chat?.queued?.map((prompt, index) => (
-          <Queued key={`${index} ${prompt.text}`} prompt={prompt} />
+          <Queued
+            key={`${index} ${prompt.text}`}
+            prompt={prompt}
+            onEdit={canEditQueued ? () => editQueued(index, prompt) : null}
+          />
         ))}
         {!chat?.queued && tab.queued > 0 && (
           <p className="note">
@@ -187,8 +206,9 @@ function Chat(props: ChatProps) {
         ))}
       </div>
       <Composer
-        draft={props.draft}
-        onDraft={props.onDraft}
+        drafts={drafts}
+        chatKey={chatKey}
+        box={box}
         onSend={sendPrompt}
         suggester={suggester}
         sendFile={
@@ -232,34 +252,67 @@ function Messages({
       {chat.first > 0 && <p className="note">Earlier messages are on your computer.</p>}
       {chatItems(chat.messages).map((item) =>
         item.kind === "steps" ? (
-          <Steps
-            key={item.id}
-            steps={item.steps}
-            onOpenFile={onOpenFile}
-            onAllFiles={onFindFile}
-          />
+          <DisplayGuard key={item.id} what="This" subject={item.steps.at(-1)}>
+            <Steps steps={item.steps} onOpenFile={onOpenFile} onAllFiles={onFindFile} />
+          </DisplayGuard>
         ) : (
-          <MessageView
-            key={item.message.id}
-            message={item.message}
-            tabId={tab.id}
-            answering={answering}
-            ask={ask}
-            onOpenFile={onOpenFile}
-          />
+          <DisplayGuard key={item.message.id} what="This message" subject={item.message}>
+            <MessageView
+              message={item.message}
+              tabId={tab.id}
+              answering={answering}
+              ask={ask}
+              onOpenFile={onOpenFile}
+            />
+          </DisplayGuard>
         ),
       )}
     </>
   );
 }
 
+interface QueuedProps {
+  readonly prompt: RemoteQueuedPrompt;
+  /** Rejects with a sentence for the user. Null when it cannot be edited. */
+  readonly onEdit: (() => Promise<void>) | null;
+}
+
 /** Sent when the agent is done, whichever end it was written on. */
-function Queued({ prompt: { text, files } }: { prompt: RemoteQueuedPrompt }) {
+function Queued({ prompt: { text, files }, onEdit }: QueuedProps) {
+  const [isAsked, setIsAsked] = useState(false);
+  const [problem, setProblem] = useState("");
+  const edit = async () => {
+    setIsAsked(true);
+    setProblem("");
+    try {
+      await onEdit?.();
+    } catch (why) {
+      setProblem(why instanceof Error ? why.message : String(why));
+    }
+    setIsAsked(false);
+  };
   return (
     <div className="line line--user line--queued">
       {text}
       {files && <small>{files.join(", ")}</small>}
-      <small>Queued</small>
+      <div className="queued-foot">
+        <small>{problem || "Queued"}</small>
+        {onEdit && (
+          <button
+            type="button"
+            className="quiet"
+            aria-label="Edit queued prompt"
+            disabled={isAsked}
+            onClick={(event) => {
+              // A tap on the chat closes the keyboard, and this opens it.
+              event.stopPropagation();
+              void edit();
+            }}
+          >
+            <PencilSimple size={18} /> Edit
+          </button>
+        )}
+      </div>
     </div>
   );
 }

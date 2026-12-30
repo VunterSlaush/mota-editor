@@ -89,6 +89,8 @@ export interface PersistedSettings {
   readonly terminalSuggestions?: boolean;
   readonly remoteControl?: boolean;
   readonly alertChannel?: string;
+  /** Absent in a file from before folders were asked about (ADR-0033). */
+  readonly trustedFolders?: readonly string[];
 }
 
 export interface PersistedWorkspace {
@@ -97,14 +99,26 @@ export interface PersistedWorkspace {
   readonly settings?: PersistedSettings;
 }
 
+/** A workspace as it could be read. */
+export interface LoadedWorkspace extends PersistedWorkspace {
+  /** A sentence for the user, when it is not the one last saved. */
+  readonly trouble?: string;
+}
+
 export interface WorkspaceStore {
-  load(): Promise<PersistedWorkspace | null>;
+  /** Null on the very first launch. */
+  load(): Promise<LoadedWorkspace | null>;
   save(workspace: PersistedWorkspace): Promise<void>;
 }
 
 export interface FolderPicker {
   /** Returns the chosen folder path, or null if the user cancelled. */
   pickFolder(): Promise<string | null>;
+}
+
+export interface TrustPrompt {
+  /** Whether the user vouches for what is in this folder (ADR-0033). */
+  ask(path: string): Promise<boolean>;
 }
 
 export interface FilePicker {

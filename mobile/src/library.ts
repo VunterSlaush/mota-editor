@@ -1,20 +1,23 @@
-import type {
-  ComputerMessage,
-  PhoneCommand,
-  PhoneQuestion,
-  RemoteCommand,
-  RemoteFolder,
+import {
+  type ComputerMessage,
+  type PhoneCommand,
+  type PhoneQuestion,
+  type RemoteCommand,
+  type RemoteFolder,
+  type RemoteQueuedPrompt,
+  takenBackFileId,
 } from "../../src/core/entities/remote";
 import type { ReadPart } from "./computers";
+import type { Draft } from "./drafts";
 
 type Answer = Extract<ComputerMessage, { type: PhoneAnswer }>;
 
 const ANSWERS = ["file", "found", "commands", "folder", "answer"] as const;
 type PhoneAnswer = (typeof ANSWERS)[number];
 
-/** A new folder is a command, which the computer carries out once however
- *  often it hears it. But only the screen that asked waits for it. */
-type Asked = PhoneQuestion | Extract<PhoneCommand, { type: "createFolder" }>;
+/** The last two are commands, which the computer carries out once however
+ *  often it hears them. But only the screen that asked waits for them. */
+type Asked = PhoneQuestion | Extract<PhoneCommand, { type: "createFolder" | "unqueue" }>;
 
 interface Waiting {
   readonly question: Asked;
@@ -86,6 +89,22 @@ export class Library {
     const { folders } = await this.folder(within);
     const isIt = (one: { name: string }) => one.name.normalize() === name.normalize();
     return folders.find(isIt)?.path ?? within;
+  }
+
+  /** Out of the queue, to be edited here. Rejects with a sentence for the
+   *  user. */
+  async takeBack(
+    tabId: string,
+    index: number,
+    { text, files = [] }: RemoteQueuedPrompt,
+  ): Promise<Draft> {
+    const id = crypto.randomUUID();
+    const answer = await this.ask({ type: "unqueue", id, tabId, index, text });
+    if (answer.type === "answer" && answer.refused) throw new Error(answer.refused);
+    return {
+      text,
+      files: files.map((name, at) => ({ id: takenBackFileId(id, at), name })),
+    };
   }
 
   heard(message: ComputerMessage): void {

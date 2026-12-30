@@ -49,12 +49,12 @@ follows every computer it is paired with, and so can another computer
 (ADR-0031).
 
 **What a phone may do is a list, and it is short:** read tabs and chats, send,
-stop, start a new chat in a tab, open a folder in a new one, answer approvals,
-questions, plans and links, and look through the project's files and the
-computer's folders (ADR-0030). It gets no terminal, no settings, no MCP
-headers, and cannot change a tab's permission level. Remote control is off
-until it is turned on, says so on screen while it is on, and a phone can be
-removed at any time.
+stop, take back a prompt that waits in the queue, start a new chat in a tab,
+open a folder in a new one, answer approvals, questions, plans and links, and
+look through the project's files and the computer's folders (ADR-0030). It gets
+no terminal, no settings, no MCP headers, and cannot change a tab's permission
+level. Remote control is off until it is turned on, says so on screen while it
+is on, and a phone can be removed at any time.
 
 ## How it is put together
 
