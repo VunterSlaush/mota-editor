@@ -78,6 +78,7 @@ const CUSTOM_SETTINGS: AppSettings = {
   terminalFontSize: 15,
   terminalSuggestions: false,
   remoteControl: true,
+  alertChannel: "mota-1",
 };
 
 /**

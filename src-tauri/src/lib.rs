@@ -17,6 +17,7 @@ mod git;
 mod history_file;
 mod mcp_probe;
 mod other_computers;
+mod phone_alerts;
 mod phone_files;
 mod phone_folders;
 mod project_files;
@@ -29,6 +30,7 @@ mod shell_env;
 mod shell_history;
 mod shell_session;
 mod sign_in;
+mod stay_awake;
 mod terminal;
 mod workspace_file;
 mod worktree;
@@ -183,6 +185,7 @@ pub fn run() {
             remote_session::remote_read_file,
             remote_session::remote_list_folder,
             remote_session::remote_create_folder,
+            remote_session::remote_send_alert,
             other_computers::open_other_computers,
             remote_view::commands::computers_known,
             remote_view::commands::computers_pair,

@@ -25,10 +25,11 @@ export class Follower {
   readonly id: string;
   readonly library: Library;
   now: PhoneState;
+  private isInUse = true;
 
   constructor(
     { id, name }: KnownComputer,
-    private readonly computers: Pick<Computers, "say" | "showPage">,
+    private readonly computers: Pick<Computers, "say" | "showPage" | "isAPhone">,
     private readonly changed: () => void,
   ) {
     this.id = id;
@@ -67,7 +68,15 @@ export class Follower {
    *  answer, which is how a link that died meanwhile is told from one that
    *  is just quiet. */
   woke(): void {
+    this.isInUse = true;
     if (this.isOnline()) this.sayWhatIsOpen();
+  }
+
+  /** Off the screen, so that the computer alerts the user from now on. */
+  putAway(): void {
+    this.isInUse = false;
+    const isWorthSaying = this.now.accepts.includes("alerts");
+    if (this.isOnline() && isWorthSaying) this.sayWhatIsOpen();
   }
 
   private happened(event: PhoneEvent): void {
@@ -87,7 +96,11 @@ export class Follower {
   }
 
   private sayWhatIsOpen(): void {
-    void this.computers.say(this.id, { type: "watch", tabId: this.now.openTabId });
+    void this.computers.say(this.id, {
+      type: "watch",
+      tabId: this.now.openTabId,
+      ...(this.computers.isAPhone ? { looking: this.isInUse } : {}),
+    });
   }
 
   private isOnline(): boolean {

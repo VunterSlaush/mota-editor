@@ -386,6 +386,61 @@ header {
   border-top: 1px solid var(--border);
 }
 
+.menu {
+  display: grid;
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  background: var(--bg-input);
+}
+
+.menu small {
+  margin-left: auto;
+  color: var(--success);
+}
+
+.alerts {
+  gap: 14px;
+  padding-inline: 16px;
+}
+
+.alerts p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.how-to {
+  display: grid;
+  gap: 24px;
+  margin: 8px 0;
+  padding-left: 24px;
+}
+
+.how-to li > * {
+  margin-top: 8px;
+}
+
+.how-to li > button {
+  width: 100%;
+}
+
+.channel {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-input);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
 .add-computer {
   flex: none;
   display: flex;

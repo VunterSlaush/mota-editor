@@ -13,6 +13,7 @@ import {
   DemoMcpProbe,
   DemoNotifications,
   DemoPastedImageStore,
+  DemoPhoneAlerts,
   DemoProjectFiles,
   DemoProviderProbe,
   DemoRemote,
@@ -39,6 +40,7 @@ import { TauriGitStatus } from "../adapters/tauri/tauriGitStatus";
 import { TauriMcpProbe } from "../adapters/tauri/tauriMcpProbe";
 import { TauriNotifications } from "../adapters/tauri/tauriNotifications";
 import { TauriPastedImageStore } from "../adapters/tauri/tauriPastedImageStore";
+import { TauriPhoneAlerts } from "../adapters/tauri/tauriPhoneAlerts";
 import { TauriProjectFiles } from "../adapters/tauri/tauriProjectFiles";
 import { TauriProviderProbe } from "../adapters/tauri/tauriProviderProbe";
 import { TauriRemote } from "../adapters/tauri/tauriRemote";
@@ -78,6 +80,7 @@ import { LoadGitChanges } from "../core/usecases/loadGitChanges";
 import { LoadInsights } from "../core/usecases/loadInsights";
 import { ManageExtensions } from "../core/usecases/manageExtensions";
 import { OpenProject } from "../core/usecases/openProject";
+import { PhoneAlerts } from "../core/usecases/phoneAlerts";
 import { RunPhoneCommand } from "../core/usecases/phoneCommand";
 import { AnswerPhoneQuestion } from "../core/usecases/phoneQuestion";
 import { QuitApp } from "../core/usecases/quitApp";
@@ -171,6 +174,8 @@ export interface AppContext {
   readonly loadInsights: (range: InsightsRange) => Promise<InsightsReport>;
   /** Paired phones: a second view of the same tabs. */
   readonly remoteControl: RemoteControl;
+  /** What those phones are told while their app is closed (ADR-0032). */
+  readonly phoneAlerts: PhoneAlerts;
   /** Another window, where this computer is the remote (ADR-0031). */
   readonly openOtherComputers: () => Promise<void>;
   readonly discoverModels: DiscoverModels;
@@ -297,6 +302,12 @@ export function createAppContext(): AppContext {
     newId,
     gitPort,
   );
+  const phoneAlerts = new PhoneAlerts(
+    store,
+    inTauri ? new TauriPhoneAlerts() : new DemoPhoneAlerts(),
+    updateSettings,
+    () => `mota-${crypto.randomUUID().replaceAll("-", "")}`,
+  );
   const phoneActions = {
     sendPrompt,
     cancelTurn,
@@ -304,6 +315,7 @@ export function createAppContext(): AppContext {
     respondQuestion,
     respondLink,
     openProject,
+    alerts: phoneAlerts,
   };
   return {
     store,
@@ -395,6 +407,7 @@ export function createAppContext(): AppContext {
       ),
       updateSettings,
     ),
+    phoneAlerts,
     providerProbe,
     mcpProbe,
     filePicker,

@@ -21,7 +21,10 @@ export class TauriComputers implements Computers {
   private pagesShown = 0;
   private page: { readonly paths: PagePaths; readonly read: ReadPart } | null = null;
 
-  constructor(readonly scanner: CodeScanner | null) {}
+  constructor(
+    readonly scanner: CodeScanner | null,
+    readonly isAPhone: boolean,
+  ) {}
 
   async listen(
     onLink: (id: string, link: LinkState) => void,

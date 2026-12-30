@@ -10,7 +10,7 @@ async function theComputers(): Promise<Computers> {
     return new DemoComputers(demoScanner);
   }
   const { CameraScanner } = await import("./cameraScanner");
-  return new TauriComputers(new CameraScanner());
+  return new TauriComputers(new CameraScanner(), true);
 }
 
 show(await theComputers());

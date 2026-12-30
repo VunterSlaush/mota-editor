@@ -23,7 +23,8 @@ use tokio::time::timeout;
 
 use crate::commands::run_blocking;
 use crate::remote_book::{PairedPhone, RemoteBook};
-use crate::{phone_files, phone_folders, runner};
+use crate::stay_awake::Awake;
+use crate::{phone_alerts, phone_files, phone_folders, runner};
 
 /// One topic for every phone, with its id as discriminator.
 const REMOTE_EVENT: &str = "remote-event";
@@ -212,16 +213,21 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+struct Running {
+    switchboard: Arc<Switchboard>,
+    _awake: Awake,
+}
+
 /// Remote control, on or off.
 #[derive(Default)]
-pub struct RemoteSession(AsyncMutex<Option<Arc<Switchboard>>>);
+pub struct RemoteSession(AsyncMutex<Option<Running>>);
 
 impl RemoteSession {
     async fn switchboard(&self) -> Result<Arc<Switchboard>, String> {
-        self.0
-            .lock()
-            .await
-            .clone()
+        let running = self.0.lock().await;
+        running
+            .as_ref()
+            .map(|on| on.switchboard.clone())
             .ok_or_else(|| "Remote control is off.".to_owned())
     }
 
@@ -230,7 +236,7 @@ impl RemoteSession {
     async fn replace(&self, app: &AppHandle) -> Result<Vec<PairedPhone>, String> {
         let mut running = self.0.lock().await;
         if let Some(old) = running.take() {
-            old.close().await;
+            old.switchboard.close().await;
         }
         let book = open_book(app)?;
         let phones = book.phones();
@@ -241,18 +247,16 @@ impl RemoteSession {
         let tell: Tell = Box::new(move |event| {
             let _ = app.emit(REMOTE_EVENT, event);
         });
-        *running = Some(Switchboard::open(
-            endpoint,
-            computer_name().await,
-            book,
-            tell,
-        ));
+        *running = Some(Running {
+            switchboard: Switchboard::open(endpoint, computer_name().await, book, tell),
+            _awake: Awake::stay(),
+        });
         Ok(phones)
     }
 
     async fn stop(&self) {
         if let Some(running) = self.0.lock().await.take() {
-            running.close().await;
+            running.switchboard.close().await;
         }
     }
 
@@ -390,6 +394,11 @@ pub async fn remote_list_folder(path: Option<String>) -> Result<phone_folders::F
 #[tauri::command]
 pub async fn remote_create_folder(within: String, name: String) -> Result<(), String> {
     run_blocking(move || phone_folders::create(within.as_ref(), &name)).await
+}
+
+#[tauri::command]
+pub async fn remote_send_alert(channel: String, alert: phone_alerts::Alert) -> Result<(), String> {
+    phone_alerts::send(&channel, alert).await
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { AlertsScreen } from "./AlertsScreen";
 import { ChatScreen } from "./ChatScreen";
 import { type Draft, EMPTY_DRAFT } from "./Composer";
 import type { Computers } from "./computers";
@@ -23,6 +24,8 @@ export function App({ computers }: { computers: Computers }) {
   const [isAdding, setIsAdding] = useState(false);
   /** The computer whose folders are looked through. */
   const [browsedId, setBrowsedId] = useState<string | null>(null);
+  /** The computer whose notifications are set up. */
+  const [alertsId, setAlertsId] = useState<string | null>(null);
   const open = followed.find(({ now }) => openTabOf(now));
   const isChatOpen = open !== undefined;
   // Half-written prompts, so that looking at another tab costs none.
@@ -30,11 +33,12 @@ export function App({ computers }: { computers: Computers }) {
 
   useEffect(() => {
     void fleet.start().finally(() => setIsReady(true));
-    const onShown = () => {
+    const onChange = () => {
       if (document.visibilityState === "visible") void fleet.wake();
+      else fleet.putAway();
     };
-    document.addEventListener("visibilitychange", onShown);
-    return () => document.removeEventListener("visibilitychange", onShown);
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
   }, [fleet]);
 
   // The folder it was looking for is in a tab now.
@@ -61,6 +65,10 @@ export function App({ computers }: { computers: Computers }) {
       />
     );
   }
+  const alerting = followed.find(({ follower }) => follower.id === alertsId);
+  if (alerting) {
+    return <AlertsScreen followed={alerting} onBack={() => setAlertsId(null)} />;
+  }
   const browsed = followed.find(({ follower }) => follower.id === browsedId);
   if (browsed) {
     return <FolderScreen followed={browsed} onBack={() => setBrowsedId(null)} />;
@@ -70,6 +78,7 @@ export function App({ computers }: { computers: Computers }) {
       followed={followed}
       onAdd={() => setIsAdding(true)}
       onNewTab={setBrowsedId}
+      onAlerts={setAlertsId}
       onForget={(id) => void fleet.forget(id)}
     />
   );

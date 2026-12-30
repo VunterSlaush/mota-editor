@@ -12,7 +12,7 @@ async function theComputers(): Promise<Computers> {
     const { DemoComputers } = await import("./demoComputers");
     return new DemoComputers(null);
   }
-  return new TauriComputers(null);
+  return new TauriComputers(null, false);
 }
 
 show(await theComputers());

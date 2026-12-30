@@ -11,6 +11,10 @@ describe("phoneMessage", () => {
   it.each([
     { type: "watch", tabId: "t1" },
     { type: "watch", tabId: null },
+    { type: "watch", tabId: "t1", looking: true },
+    { type: "watch", tabId: null, looking: false },
+    { type: "alerts", id: "1", want: "on" },
+    { type: "alerts", id: "1", want: "test" },
     { type: "send", id: "1", tabId: "t1", text: "hello" },
     { type: "send", id: "1", tabId: "t1", text: "look", files: ["f1", "f2"] },
     { type: "send", id: "1", tabId: "t1", text: "", files: ["f1"] },
@@ -37,6 +41,7 @@ describe("phoneMessage", () => {
     ["a plain string", "send"],
     ["something not on the list", { type: "openTerminal", id: "1", tabId: "t1" }],
     ["a command without an id", { type: "stop", tabId: "t1" }],
+    ["alerts of another kind", { type: "alerts", id: "1", want: "https://a.b" }],
     ["an empty prompt", { type: "send", id: "1", tabId: "t1", text: "" }],
     ["a prompt that is not text", { type: "send", id: "1", tabId: "t1", text: {} }],
     [

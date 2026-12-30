@@ -40,6 +40,7 @@ import type {
 } from "../../core/ports/gitPort";
 import type { McpProbe, McpProbeResult } from "../../core/ports/mcpProbe";
 import type { NotificationPort } from "../../core/ports/notificationPort";
+import type { PhoneAlertPort } from "../../core/ports/phoneAlertPort";
 import type { ProjectFiles } from "../../core/ports/projectFiles";
 import type { ProviderProbe, ProviderStatus } from "../../core/ports/providerProbe";
 import type { PairingCode, RemoteEvents, RemotePort } from "../../core/ports/remotePort";
@@ -913,6 +914,14 @@ export class DemoBillingStore implements BillingStore {
 export class DemoNotifications implements NotificationPort {
   async turnCompleted(): Promise<void> {}
   async show(): Promise<void> {}
+}
+
+/** Browser demo — there is no phone to alert. */
+export class DemoPhoneAlerts implements PhoneAlertPort {
+  async send(): Promise<void> {}
+  lastInputAt(): number {
+    return 0;
+  }
 }
 
 /**

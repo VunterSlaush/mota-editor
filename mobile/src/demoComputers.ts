@@ -14,9 +14,16 @@ import type {
   PhoneMessage,
   RemoteFolder,
 } from "../../src/core/entities/remote";
+import type { PhoneAlertPort } from "../../src/core/ports/phoneAlertPort";
 import type { RemoteEvents, RemotePort } from "../../src/core/ports/remotePort";
-import { defaultSettings, projectDefaults, tabById } from "../../src/core/state/appState";
+import {
+  type AppSettings,
+  defaultSettings,
+  projectDefaults,
+  tabById,
+} from "../../src/core/state/appState";
 import { Store } from "../../src/core/state/store";
+import { PhoneAlerts } from "../../src/core/usecases/phoneAlerts";
 import { type PhoneActions, RunPhoneCommand } from "../../src/core/usecases/phoneCommand";
 import { AnswerPhoneQuestion } from "../../src/core/usecases/phoneQuestion";
 import { RemoteControl } from "../../src/core/usecases/remoteControl";
@@ -38,6 +45,8 @@ export class DemoComputers implements Computers {
   private readonly desks = new Map<string, DemoDesk>();
   private onLink: (id: string, link: LinkState) => void = () => {};
   private onMessage: (id: string, message: ComputerMessage) => void = () => {};
+
+  readonly isAPhone = true;
 
   constructor(readonly scanner: CodeScanner | null) {}
 
@@ -112,7 +121,19 @@ class DemoDesk {
   ) {
     fillWithTabs(this.store);
     const port = this.port();
-    const commands = new RunPhoneCommand(this.store, demoAgent(this.store), port);
+    const updateSettings = {
+      execute: async (patch: Partial<AppSettings>) =>
+        this.store.dispatch({ type: "settings/changed", patch }),
+    };
+    const alerts = new PhoneAlerts(
+      this.store,
+      DEMO_ALERTS,
+      updateSettings,
+      () => "mota-0123456789abcdef0123456789abcdef",
+    );
+    alerts.watch();
+    const actions = { ...demoAgent(this.store), alerts };
+    const commands = new RunPhoneCommand(this.store, actions, port);
     const lists = {
       files: { execute: async () => Object.keys(DEMO_FILES) },
       commands: { execute: async () => [...BUILTIN_COMMANDS.claude] },
@@ -136,9 +157,9 @@ class DemoDesk {
   }
 
   connect(): void {
+    this.events?.connected(PHONE);
     this.report();
     this.reports = setInterval(() => this.report(), REPORT_MS);
-    this.events?.connected(PHONE);
   }
 
   private report(): void {
@@ -160,7 +181,7 @@ class DemoDesk {
     return {
       start: async (events) => {
         this.events = events;
-        return [];
+        return [PHONE];
       },
       stop: async () => undefined,
       showCode: async () => ({ picture: "", text: "", lifetimeMs: 0 }),
@@ -322,8 +343,17 @@ See [the guide](https://vite.dev/guide/), then open [the shop](http://localhost:
 
 const MADE_SLIDES = `The slides are in \`docs/slides.html\`, with [notes](docs/notes.md) and a \`docs/report.pdf\` to print. The fix is in \`src/price.ts:2\`; run \`npm run build\` to see it.`;
 
+/** What would have gone to the phone is in the console. */
+const DEMO_ALERTS: PhoneAlertPort = {
+  send: async (_channel, alert) => {
+    await pause(600);
+    console.info(`alert: ${alert}`);
+  },
+  lastInputAt: () => 0,
+};
+
 /** Repeats what it is told, a word at a time. */
-function demoAgent(store: Store): PhoneActions {
+function demoAgent(store: Store): Omit<PhoneActions, "alerts"> {
   const isBusy = (tabId: string) =>
     store.getState().tabs.some((tab) => tab.project.id === tabId && tab.busy);
   const setBusy = (tabId: string, busy: boolean) =>

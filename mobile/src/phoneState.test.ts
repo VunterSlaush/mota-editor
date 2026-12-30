@@ -55,6 +55,13 @@ describe("the phone", () => {
     expect(follow(now, chatOf("t2", "new")).chat?.messages[0].text).toBe("new");
   });
 
+  it("knows where the computer sends alerts, or that it sends none", () => {
+    expect(after(listed("t1")).alertChannel).toBe("");
+    const on = after(heard({ type: "tabs", tabs: [], alerts: "mota-1" }));
+    expect(on.alertChannel).toBe("mota-1");
+    expect(follow(on, listed()).alertChannel).toBe("");
+  });
+
   it("goes back to the list when the tab is closed on the computer", () => {
     const now = after(listed("t1", "t2"), opened("t1"), chatOf("t1", "a"), listed("t2"));
     expect(now).toMatchObject({ openTabId: null, chat: null });

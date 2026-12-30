@@ -7,6 +7,7 @@ import type { LinkState } from "./phoneState";
 /** Two computers, of which only "desk" is known at first. */
 class FakeComputers implements Computers {
   readonly scanner = null;
+  readonly isAPhone = false;
   readonly followed: string[] = [];
   readonly forgotten: string[] = [];
   readonly said: [string, PhoneMessage][] = [];

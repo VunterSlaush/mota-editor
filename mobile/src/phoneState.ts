@@ -38,6 +38,8 @@ export interface PhoneState {
   readonly tabs: readonly RemoteTab[] | null;
   /** What the computer can be asked, as far as it says. */
   readonly accepts: readonly PhoneRequest[];
+  /** Where it sends alerts to, "" for nowhere (ADR-0032). */
+  readonly alertChannel: string;
   readonly openTabId: string | null;
   readonly chat: RemoteChat | null;
   readonly sent: readonly SentCommand[];
@@ -56,6 +58,7 @@ export const newPhoneState = (computer: string): PhoneState => ({
   connection: 0,
   tabs: null,
   accepts: [],
+  alertChannel: "",
   openTabId: null,
   chat: null,
   sent: [],
@@ -90,7 +93,10 @@ function withLink(now: PhoneState, link: LinkState): PhoneState {
 function withHeard(now: PhoneState, message: ComputerMessage): PhoneState {
   switch (message.type) {
     case "tabs":
-      return withTabs({ ...now, accepts: message.accepts ?? [] }, message.tabs);
+      return withTabs(
+        { ...now, accepts: message.accepts ?? [], alertChannel: message.alerts ?? "" },
+        message.tabs,
+      );
     case "chat":
       return message.tabId === now.openTabId
         ? { ...now, chat: foldChat(now.chat, message) }

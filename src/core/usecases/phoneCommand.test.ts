@@ -18,6 +18,14 @@ class RecordingActions implements PhoneActions {
   readonly respondQuestion = this.recorder("reply");
   readonly respondLink = this.recorder("link");
   readonly openProject = { open: this.recorder("openProject").execute };
+  readonly alerts = {
+    turnOn: this.recorder("alerts on").execute,
+    turnOff: this.recorder("alerts off").execute,
+    test: async () => {
+      if (this.failing) throw "ntfy could not be reached.";
+      this.calls.push(["alerts test"]);
+    },
+  };
 
   private recorder(name: string) {
     return {
@@ -157,6 +165,17 @@ describe("RunPhoneCommand", () => {
     expect(actions.calls).toEqual([["openProject", "/work/site"]]);
     actions.failing = true;
     expect(await open("/work/site")).toMatch(/could not be opened/);
+  });
+
+  it("turns alerts on and off, and tries them out", async () => {
+    for (const want of ["on", "test", "off"] as const) {
+      expect(await commands.execute({ type: "alerts", id: want, want })).toBeUndefined();
+    }
+    expect(actions.calls).toEqual([["alerts on"], ["alerts test"], ["alerts off"]]);
+    actions.failing = true;
+    expect(await commands.execute({ type: "alerts", id: "c1", want: "test" })).toBe(
+      "ntfy could not be reached.",
+    );
   });
 
   it("creates a folder, or passes on why it cannot", async () => {

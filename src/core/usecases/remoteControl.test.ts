@@ -13,11 +13,14 @@ class FakeRemote implements RemotePort {
   readonly calls: string[] = [];
   readonly sent: ComputerMessage[] = [];
   problem: string | null = null;
+  /** What happens while the computer still gets ready. */
+  beforeStarted: () => void = () => undefined;
 
   async start(events: RemoteEvents) {
     this.calls.push("start");
     this.events = events;
     if (this.problem) throw this.problem;
+    this.beforeStarted();
     return this.paired;
   }
   async stop() {
@@ -113,6 +116,15 @@ describe("RemoteControl", () => {
         status: "on",
         phones: [{ ...PHONE, connected: false }],
       });
+    });
+
+    it("does not lose what a phone said before everything was ready", async () => {
+      port.beforeStarted = () => {
+        port.events?.connected(PHONE);
+        port.events?.received("p1", { type: "watch", tabId: "t1", looking: true });
+      };
+      await remote.turnOn();
+      expect(state().phones).toEqual([{ ...PHONE, connected: true, looksAt: "t1" }]);
     });
 
     it("carries on at startup when it was on", async () => {
@@ -214,6 +226,31 @@ describe("RemoteControl", () => {
       port.events?.received("p1", { type: "watch", tabId: "t1" });
       await settled();
       expect(port.sent.at(-1)).toMatchObject({ type: "chat", tabId: "t1" });
+    });
+
+    it("is known by what it has on screen, while it is in use", async () => {
+      const looksAt = () => state().phones[0].looksAt;
+      const watch = (tabId: string | null, looking?: boolean) =>
+        port.events?.received("p1", { type: "watch", tabId, looking });
+      expect(looksAt()).toBeUndefined();
+      watch("t1", true);
+      expect(looksAt()).toBe("t1");
+      watch(null, true);
+      expect(looksAt()).toBeNull();
+      await settled();
+      const heard = port.sent.length;
+      watch(null, false); // put away: there is nobody to answer
+      await settled();
+      expect(looksAt()).toBeUndefined();
+      expect(port.sent).toHaveLength(heard);
+      watch("t1", true);
+      port.events?.disconnected("p1");
+      expect(looksAt()).toBeUndefined();
+    });
+
+    it("may be a computer, which says nothing of who is in front of it", () => {
+      port.events?.received("p1", { type: "watch", tabId: "t1" });
+      expect(state().phones[0].looksAt).toBeUndefined();
     });
 
     it("has its command carried out and answered", async () => {

@@ -109,6 +109,7 @@ function restoredSettings(persisted: PersistedSettings | undefined): AppSettings
     terminalSuggestions:
       persisted?.terminalSuggestions ?? defaultSettings.terminalSuggestions,
     remoteControl: persisted?.remoteControl ?? defaultSettings.remoteControl,
+    alertChannel: persisted?.alertChannel ?? defaultSettings.alertChannel,
   };
 }
 

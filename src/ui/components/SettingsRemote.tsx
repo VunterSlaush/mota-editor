@@ -19,6 +19,9 @@ export interface RemoteView {
   readonly forget: (phoneId: string) => void;
   /** Rejects with the reason. */
   readonly openOtherComputers: () => Promise<void>;
+  readonly hasAlerts: boolean;
+  readonly turnAlertsOn: () => void;
+  readonly turnAlertsOff: () => void;
 }
 
 /**
@@ -37,8 +40,8 @@ export function SettingsRemote({ remote }: { remote: RemoteView }) {
         See the tabs of this computer in the Mota Remote app on your phone, or in Mota on
         another computer: open and create folders, read chats and files, send prompts,
         stop a turn, answer the agent. Whoever uses a paired device can make an agent run
-        commands here, so pair only your own. It gets no terminal, no settings, and cannot
-        lift a tab's permission level.
+        commands here, so pair only your own. It gets no terminal, no settings but its own
+        notifications, and cannot lift a tab's permission level.
       </p>
 
       <div className="settings-field">
@@ -47,23 +50,16 @@ export function SettingsRemote({ remote }: { remote: RemoteView }) {
           <span className="settings-field__hint">
             {state.status === "starting"
               ? "Starting…"
-              : "Works while Mota is open and this computer is awake."}
+              : "Works while Mota is open. This computer then stays awake, until you close its lid."}
           </span>
         </div>
         <div className="settings-field__control">
-          <label className="verbose-toggle">
-            <input
-              type="checkbox"
-              role="switch"
-              aria-checked={!isOff}
-              aria-label="Allow paired devices"
-              className="switch__input"
-              checked={!isOff}
-              disabled={state.status === "starting"}
-              onChange={isOff ? remote.turnOn : remote.turnOff}
-            />
-            <span className="switch" aria-hidden="true" />
-          </label>
+          <Switch
+            label="Allow paired devices"
+            isOn={!isOff}
+            isDisabled={state.status === "starting"}
+            onChange={isOff ? remote.turnOn : remote.turnOff}
+          />
         </div>
       </div>
       {state.problem && <p className="remote-problem">{state.problem}</p>}
@@ -82,9 +78,59 @@ export function SettingsRemote({ remote }: { remote: RemoteView }) {
               onForget={() => remote.forget(phone.id)}
             />
           ))}
+          <Alerts remote={remote} />
         </>
       )}
       <OtherComputers onOpen={remote.openOtherComputers} />
+    </div>
+  );
+}
+
+interface SwitchProps {
+  readonly label: string;
+  readonly isOn: boolean;
+  readonly isDisabled?: boolean;
+  readonly onChange: () => void;
+}
+
+function Switch({ label, isOn, isDisabled = false, onChange }: SwitchProps) {
+  return (
+    <label className="verbose-toggle">
+      <input
+        type="checkbox"
+        role="switch"
+        aria-checked={isOn}
+        aria-label={label}
+        className="switch__input"
+        checked={isOn}
+        disabled={isDisabled}
+        onChange={onChange}
+      />
+      <span className="switch" aria-hidden="true" />
+    </label>
+  );
+}
+
+/** Only on or off: the rest is set up on the phone, where the other app is. */
+function Alerts({ remote }: { remote: RemoteView }) {
+  const { hasAlerts, turnAlertsOn, turnAlertsOff } = remote;
+  return (
+    <div className="settings-field">
+      <div className="settings-field__text">
+        <span className="settings-field__label">Notifications on your phone</span>
+        <span className="settings-field__hint">
+          When an agent is waiting for you, finished or failed. Set them up in Mota
+          Remote: “…” next to this computer, then Notifications. They go through ntfy.sh,
+          which is only told that there is something, not what or where.
+        </span>
+      </div>
+      <div className="settings-field__control">
+        <Switch
+          label="Notifications on your phone"
+          isOn={hasAlerts}
+          onChange={hasAlerts ? turnAlertsOff : turnAlertsOn}
+        />
+      </div>
     </div>
   );
 }

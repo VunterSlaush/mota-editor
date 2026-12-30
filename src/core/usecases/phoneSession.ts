@@ -29,6 +29,7 @@ export class PhoneSession {
   private readonly stopListening: () => void;
   private watching: string | null = null;
   private tabsSeen: AppState["tabs"] | null = null;
+  private alertsSeen = "";
   private tabsSent = "";
   private chat: HeldChat | null = null;
   private sending = false;
@@ -91,14 +92,21 @@ export class PhoneSession {
   }
 
   private nextTabs(): ComputerMessage | null {
-    const { tabs } = this.store.getState();
-    if (tabs === this.tabsSeen) return null;
+    const { tabs, settings } = this.store.getState();
+    const { alertChannel } = settings;
+    if (tabs === this.tabsSeen && alertChannel === this.alertsSeen) return null;
     this.tabsSeen = tabs;
+    this.alertsSeen = alertChannel;
     const listed = remoteTabs(tabs);
-    const asText = JSON.stringify(listed);
+    const asText = JSON.stringify([listed, alertChannel]);
     if (asText === this.tabsSent) return null;
     this.tabsSent = asText;
-    return { type: "tabs", tabs: listed, accepts: PHONE_REQUESTS };
+    return {
+      type: "tabs",
+      tabs: listed,
+      accepts: PHONE_REQUESTS,
+      ...(alertChannel ? { alerts: alertChannel } : {}),
+    };
   }
 
   private nextChat(): ComputerMessage | null {

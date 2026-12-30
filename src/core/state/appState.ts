@@ -233,10 +233,16 @@ export interface AppSettings {
   readonly terminalSuggestions: boolean;
   /** Paired phones may see the tabs and act on them (ADR-0029). */
   readonly remoteControl: boolean;
+  /** Where paired phones are alerted while their app is closed (ADR-0032).
+   *  Whoever knows it can listen. "" when they are not. */
+  readonly alertChannel: string;
 }
 
 export interface RemotePhone extends PairedPhone {
   readonly connected: boolean;
+  /** The tab it has on screen, or null for the list of them. Left out while
+   *  it is not in use, and by a computer, which can be on and unattended. */
+  readonly looksAt?: string | null;
 }
 
 /** Where remote control stands, which the setting alone cannot say. */
@@ -278,6 +284,7 @@ export const defaultSettings: AppSettings = {
   terminalFontSize: 13,
   terminalSuggestions: true,
   remoteControl: false,
+  alertChannel: "",
 };
 
 export const initialState: AppState = {

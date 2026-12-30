@@ -20,6 +20,9 @@ export interface Computers {
   /** Reads a code with the camera. Null on a device that has none, where a
    *  code is pasted instead. */
   readonly scanner: CodeScanner | null;
+  /** A phone that shows something is being looked at. Of a window on a
+   *  computer nobody can tell. */
+  readonly isAPhone: boolean;
   /** Both listeners stay for the life of the app. */
   listen(
     onLink: (id: string, link: LinkState) => void,

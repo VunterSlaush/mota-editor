@@ -111,9 +111,11 @@ The agent keeps working throughout, and an approval waits. Every command
 carries an id that the computer remembers, so one sent twice runs once. On
 reconnecting, the phone gets a fresh snapshot rather than a replay.
 
-Staying awake is a port with one adapter per system: `caffeinate` on macOS,
-`SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux. None of
-them outlasts a closed lid.
+`src-tauri/src/stay_awake.rs` holds the computer awake, with what each system
+has for it: `caffeinate` on macOS, `SetThreadExecutionState` on Windows,
+`systemd-inhibit` on Linux. The screen still goes dark, none of them outlasts a
+closed lid, and all of them end with Mota, also when it crashes. On Windows and
+Linux this is still to be tried.
 
 ## Steps
 
@@ -139,7 +141,9 @@ Each ends with something that can be tried.
    is on the computer or its sign-in ends there (`localhost`): that one can
    only be declined.
 4. **Links that fail.** Every row of the table above, each with a test.
-5. **Later.** Notifications while the phone app is closed, other users.
+5. **Notifications while the phone app is closed.** Built, through another app:
+   ADR-0032.
+6. **Later.** Other users.
 
 ## Consequences
 

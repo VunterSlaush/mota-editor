@@ -48,6 +48,10 @@ export class Fleet {
     for (const follower of this.followers.values()) follower.woke();
   }
 
+  putAway(): void {
+    for (const follower of this.followers.values()) follower.putAway();
+  }
+
   private follow(computer: KnownComputer): void {
     const { id, name } = computer;
     const follower =

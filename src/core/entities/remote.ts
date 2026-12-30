@@ -107,6 +107,8 @@ export type ComputerMessage =
       readonly tabs: readonly RemoteTab[];
       /** What this computer can be asked. A phone can be newer than it. */
       readonly accepts?: readonly PhoneRequest[];
+      /** The channel its alerts go to (ADR-0032). Left out while they are off. */
+      readonly alerts?: string;
     }
   | ChatUpdate
   /** What came of a command. No `refused` means it was carried out. */
@@ -195,7 +197,15 @@ export type PhoneCommand =
       /** The folder to create it in. */
       readonly within: string;
       readonly name: string;
+    }
+  | {
+      readonly type: "alerts";
+      readonly id: string;
+      readonly want: AlertsWanted;
     };
+
+const ALERTS_WANTED = ["on", "off", "test"] as const;
+export type AlertsWanted = (typeof ALERTS_WANTED)[number];
 
 /**
  * What a phone may want to know. Nothing changes by it, so unlike a command
@@ -239,11 +249,18 @@ export const PHONE_REQUESTS: readonly PhoneRequest[] = [
   "folder",
   "openProject",
   "createFolder",
+  "alerts",
 ];
 
 export type PhoneMessage =
   /** Which chat is open on the phone. Null when it shows the list. */
-  | { readonly type: "watch"; readonly tabId: string | null }
+  | {
+      readonly type: "watch";
+      readonly tabId: string | null;
+      /** Whether the phone is in use. Left out by a computer, which can be on
+       *  with nobody in front of it. */
+      readonly looking?: boolean;
+    }
   | PhoneCommand
   | PhoneQuestion;
 
@@ -263,7 +280,9 @@ export function phoneMessage(raw: unknown): PhoneMessage | null {
   const from = raw as Record<string, unknown>;
   const { type, id, tabId, requestId } = from;
   if (type === "watch") {
-    return tabId === null || isText(tabId) ? { type, tabId } : null;
+    if (tabId !== null && !isText(tabId)) return null;
+    const { looking } = from;
+    return { type, tabId, ...(typeof looking === "boolean" ? { looking } : {}) };
   }
   if (!isText(id)) return null;
   if (type === "folder") {
@@ -276,6 +295,10 @@ export function phoneMessage(raw: unknown): PhoneMessage | null {
   if (type === "createFolder") {
     const { within, name } = from;
     return isText(within) && isText(name) ? { type, id, within, name } : null;
+  }
+  if (type === "alerts") {
+    const want = ALERTS_WANTED.find((known) => known === from.want);
+    return want ? { type, id, want } : null;
   }
   if (!isText(tabId)) return null;
   if (type === "send") return prompt(id, tabId, from);

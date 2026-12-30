@@ -97,10 +97,11 @@ export class RemoteControl {
         received: (phoneId, message) => this.hear(phoneId, message),
       });
       // One can be back before the list of who may come back is read.
-      const phones = paired.map((phone) => ({
-        ...phone,
-        connected: this.sessions.has(phone.id),
-      }));
+      const back = this.phones();
+      const phones = paired.map(
+        (phone) =>
+          back.find(({ id }) => id === phone.id) ?? { ...phone, connected: false },
+      );
       this.change({ status: "on", phones });
     } catch (failure) {
       this.change({ status: "off", problem: String(failure) });
@@ -129,9 +130,13 @@ export class RemoteControl {
   private endSession(phoneId: string): void {
     this.sessions.get(phoneId)?.close();
     this.sessions.delete(phoneId);
+    this.notePhone(phoneId, { connected: false, looksAt: undefined });
+  }
+
+  private notePhone(phoneId: string, news: Partial<RemotePhone>): void {
     this.change({
       phones: this.phones().map((phone) =>
-        phone.id === phoneId ? { ...phone, connected: false } : phone,
+        phone.id === phoneId ? { ...phone, ...news } : phone,
       ),
     });
   }
@@ -140,7 +145,10 @@ export class RemoteControl {
     const message = phoneMessage(raw);
     if (!message) return;
     if (message.type === "watch") {
-      this.sessions.get(phoneId)?.watch(message.tabId);
+      const { tabId, looking } = message;
+      this.notePhone(phoneId, { looksAt: looking ? tabId : undefined });
+      // Put away: it would not be there for the answer.
+      if (looking !== false) this.sessions.get(phoneId)?.watch(tabId);
       return;
     }
     // The session is looked up again afterwards: by then the phone may be

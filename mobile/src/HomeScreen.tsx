@@ -1,4 +1,4 @@
-import { CaretDown, DotsThree, Plus, QrCode } from "@phosphor-icons/react";
+import { Bell, CaretDown, DotsThree, Plus, QrCode, Trash } from "@phosphor-icons/react";
 import { useState } from "react";
 import { formatCost } from "../../src/core/entities/cost";
 import type { RemoteTab } from "../../src/core/entities/remote";
@@ -14,11 +14,13 @@ interface Props {
   readonly followed: readonly Followed[];
   readonly onAdd: () => void;
   readonly onNewTab: (computerId: string) => void;
+  readonly onAlerts: (computerId: string) => void;
   readonly onForget: (computerId: string) => void;
 }
 
 /** Every computer with its tabs. */
-export function HomeScreen({ followed, onAdd, onNewTab, onForget }: Props) {
+export function HomeScreen(props: Props) {
+  const { followed, onAdd, onNewTab, onAlerts, onForget } = props;
   const [folded, setFolded] = useState(() => foldedIn(localStorage));
   const fold = (id: string) => {
     const next = toggled(folded, id);
@@ -39,6 +41,7 @@ export function HomeScreen({ followed, onAdd, onNewTab, onForget }: Props) {
             onFold={() => fold(follower.id)}
             onOpen={(tabId) => follower.openTab(tabId)}
             onNewTab={() => onNewTab(follower.id)}
+            onAlerts={() => onAlerts(follower.id)}
             onForget={() => onForget(follower.id)}
           />
         ))}
@@ -56,14 +59,25 @@ interface ComputerProps {
   readonly onFold: () => void;
   readonly onOpen: (tabId: string) => void;
   readonly onNewTab: () => void;
+  readonly onAlerts: () => void;
   readonly onForget: () => void;
 }
 
+/** What it says when a computer cannot do it yet. */
+const NEWER_THINGS = {
+  openProject: "open tabs from here",
+  alerts: "send notifications",
+} as const;
+type NewerThing = keyof typeof NEWER_THINGS;
+
 function Computer(props: ComputerProps) {
-  const { now, isFolded, onFold, onOpen, onNewTab, onForget } = props;
+  const { now, isFolded, onFold, onOpen, onNewTab, onAlerts, onForget } = props;
   const { computer, state } = now.link;
-  const [asking, setAsking] = useState<"forget" | "update" | null>(null);
-  const canOpenTabs = now.accepts.includes("openProject");
+  const [shown, setShown] = useState<"menu" | "forget" | NewerThing | null>(null);
+  const isHeardOf = state === "online" && now.tabs !== null;
+  const close = () => setShown(null);
+  const goTo = (thing: NewerThing, go: () => void) =>
+    now.accepts.includes(thing) ? go() : setShown(thing);
   return (
     <section className={`computer computer--${state}`}>
       <div className="computer__name">
@@ -83,32 +97,47 @@ function Computer(props: ComputerProps) {
           type="button"
           className="round quiet"
           aria-label={`New tab on ${computer}`}
-          disabled={state !== "online" || now.tabs === null}
-          onClick={canOpenTabs ? onNewTab : () => setAsking("update")}
+          disabled={!isHeardOf}
+          onClick={() => goTo("openProject", onNewTab)}
         >
           <Plus size={22} weight="bold" />
         </button>
         <button
           type="button"
           className="round quiet"
-          aria-label={`Forget ${computer}`}
-          aria-expanded={asking === "forget"}
-          onClick={() => setAsking(asking === "forget" ? null : "forget")}
+          aria-label={`More for ${computer}`}
+          aria-expanded={shown !== null}
+          onClick={() => setShown(shown === null ? "menu" : null)}
         >
           <DotsThree size={26} weight="bold" />
         </button>
       </div>
-      {asking === "forget" && (
+      {shown === "menu" && (
+        <div className="menu">
+          <button
+            type="button"
+            disabled={!isHeardOf}
+            onClick={() => goTo("alerts", onAlerts)}
+          >
+            <Bell size={20} /> Notifications
+            {now.alertChannel && <small>On</small>}
+          </button>
+          <button type="button" onClick={() => setShown("forget")}>
+            <Trash size={20} /> Forget this computer
+          </button>
+        </div>
+      )}
+      {shown === "forget" && (
         <Confirm
           question={`Forget ${computer}? To connect again you need a new code from it.`}
           yes="Forget"
           look="danger"
-          onCancel={() => setAsking(null)}
+          onCancel={close}
           onYes={onForget}
         />
       )}
-      {asking === "update" && (
-        <TooOld computer={computer} to="open tabs" onRead={() => setAsking(null)} />
+      {(shown === "openProject" || shown === "alerts") && (
+        <TooOld computer={computer} to={NEWER_THINGS[shown]} onRead={close} />
       )}
       {!isFolded && <Tabs now={now} onOpen={onOpen} />}
     </section>

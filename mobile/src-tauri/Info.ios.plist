@@ -12,6 +12,18 @@
   <string>To save a picture from your computer to your photos.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>To connect straight to your computer when it is on the same network.</string>
+  <!-- What a tap on a notification opens (ADR-0032). -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>co.monalee.motaeditor.remote</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>mota-remote</string>
+      </array>
+    </dict>
+  </array>
   <!-- iOS 27 closes an app that doesn't start up through scenes. Tauri's
        window library only does so when several scenes are allowed here. -->
   <key>UIApplicationSceneManifest</key>

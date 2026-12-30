@@ -18,11 +18,13 @@ describe("Follower", () => {
   let said: PhoneMessage[];
   let changes: number;
   let desk: Follower;
+  let computers: ConstructorParameters<typeof Follower>[1];
 
   beforeEach(() => {
     said = [];
     changes = 0;
-    const computers = {
+    computers = {
+      isAPhone: false,
       say: async (id: string, message: PhoneMessage) => {
         expect(id).toBe("d1");
         said.push(message);
@@ -87,6 +89,27 @@ describe("Follower", () => {
     if (question?.type !== "open") throw new Error("not asked again");
     desk.heard({ type: "file", id: question.id, data: "aGk=" });
     expect(await file).toBe("aGk=");
+  });
+
+  it("says on a phone whether anybody looks, to a computer that wants to know", () => {
+    const phone = new Follower(
+      { id: "d1", name: "Desk" },
+      { ...computers, isAPhone: true },
+      () => {},
+    );
+    phone.linkChanged(online);
+    expect(said).toEqual([{ type: "watch", tabId: null, looking: true }]);
+    phone.putAway();
+    expect(said).toHaveLength(1); // an older one would send everything again
+    phone.heard({ type: "tabs", tabs: [], accepts: ["alerts"] });
+    phone.putAway();
+    expect(said.at(-1)).toEqual({ type: "watch", tabId: null, looking: false });
+    // Back on a new link, but still in a pocket.
+    phone.linkChanged(offline);
+    phone.linkChanged(online);
+    expect(said.at(-1)).toEqual({ type: "watch", tabId: null, looking: false });
+    phone.woke();
+    expect(said.at(-1)).toEqual({ type: "watch", tabId: null, looking: true });
   });
 
   it("asks for the open chat when the device wakes, to see who is still there", () => {

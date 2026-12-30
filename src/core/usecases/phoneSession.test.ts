@@ -89,6 +89,17 @@ describe("PhoneSession", () => {
     expect(phone.heard[0]).toMatchObject({ accepts: PHONE_REQUESTS });
   });
 
+  it("says where alerts go, and when that changes", async () => {
+    expect(phone.heard[0]).not.toHaveProperty("alerts");
+    store.dispatch({ type: "settings/changed", patch: { alertChannel: "mota-1" } });
+    await settled();
+    expect(phone.heard.at(-1)).toMatchObject({ type: "tabs", alerts: "mota-1" });
+    store.dispatch({ type: "settings/changed", patch: { alertChannel: "" } });
+    await settled();
+    expect(phone.heard.at(-1)).not.toHaveProperty("alerts");
+    expect(phone.kinds()).toEqual(["tabs", "tabs", "tabs"]);
+  });
+
   it("sends a chat only to a phone that has it open", async () => {
     say(userMessage("hello"));
     await settled();

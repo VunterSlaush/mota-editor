@@ -301,6 +301,8 @@ export function App({ context }: { context: AppContext }) {
       hideCode: () => void context.remoteControl.hideCode(),
       forget: (phoneId: string) => void context.remoteControl.forget(phoneId),
       openOtherComputers: () => context.openOtherComputers(),
+      turnAlertsOn: () => void context.phoneAlerts.turnOn(),
+      turnAlertsOff: () => void context.phoneAlerts.turnOff(),
     }),
     [context],
   );
@@ -586,7 +588,11 @@ export function App({ context }: { context: AppContext }) {
               ? context.subtasks.suggestPresets(tab.project.id)
               : Promise.resolve({ presets: [], problem: "No project open." })
           }
-          remote={{ state: state.remote, ...remoteActions }}
+          remote={{
+            state: state.remote,
+            hasAlerts: state.settings.alertChannel !== "",
+            ...remoteActions,
+          }}
           onClose={closeSettings}
         />
       )}

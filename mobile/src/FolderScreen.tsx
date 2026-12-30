@@ -83,7 +83,7 @@ export function FolderScreen({ followed: { follower, now }, onBack }: Props) {
         ) : (
           <TooOld
             computer={computer}
-            to="create folders"
+            to="create folders from here"
             onRead={() => setIsCreating(false)}
           />
         ))}
