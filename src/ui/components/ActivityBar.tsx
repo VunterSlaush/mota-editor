@@ -19,6 +19,8 @@ import {
 } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { ExtensionPanelRef } from "../../core/entities/extension";
+import type { ShortcutAction } from "../../core/entities/shortcuts";
+import { keysFor } from "../platform";
 
 export type SidebarView =
   | "files"
@@ -44,10 +46,22 @@ interface Props {
   onOpenSettings: () => void;
 }
 
-const ITEMS: readonly { view: SidebarView; Icon: Icon; title: string }[] = [
-  { view: "files", Icon: Files, title: "Files" },
-  { view: "changes", Icon: GitBranch, title: "Source control" },
-  { view: "history", Icon: ClockCounterClockwise, title: "Session history" },
+interface Item {
+  readonly view: SidebarView;
+  readonly Icon: Icon;
+  readonly title: string;
+  readonly shortcut?: ShortcutAction;
+}
+
+const ITEMS: readonly Item[] = [
+  { view: "files", Icon: Files, title: "Files", shortcut: "showFiles" },
+  { view: "changes", Icon: GitBranch, title: "Source control", shortcut: "showChanges" },
+  {
+    view: "history",
+    Icon: ClockCounterClockwise,
+    title: "Session history",
+    shortcut: "showHistory",
+  },
   { view: "worktrees", Icon: GitFork, title: "Worktrees" },
   { view: "subtasks", Icon: TreeStructure, title: "Subtasks" },
   { view: "runs", Icon: Pulse, title: "Agent runs" },
@@ -99,10 +113,10 @@ export function ActivityBar({
   onSelect,
   onOpenSettings,
 }: Props) {
-  const viewButton = (view: SidebarView, ItemIcon: Icon, title: string) =>
+  const viewButton = ({ view, Icon: ItemIcon, title, shortcut }: Item) =>
     viewButtonWith(
       view,
-      title,
+      shortcut ? `${title} (${keysFor(shortcut)})` : title,
       <ItemIcon size={20} weight={active === view ? "fill" : "regular"} />,
     );
 
@@ -123,9 +137,7 @@ export function ActivityBar({
 
   return (
     <nav className="activity-bar" aria-label="Sidebar views">
-      {ITEMS.filter((item) => available.includes(item.view)).map((item) =>
-        viewButton(item.view, item.Icon, item.title),
-      )}
+      {ITEMS.filter((item) => available.includes(item.view)).map(viewButton)}
       {panels.map((panel) =>
         panel.iconData
           ? viewButtonWith(
@@ -133,16 +145,16 @@ export function ActivityBar({
               panel.title,
               panelIcon(panel.iconData),
             )
-          : viewButton(
-              panelSidebarView(panel),
-              PANEL_ICONS[panel.icon ?? ""] ?? PuzzlePiece,
-              panel.title,
-            ),
+          : viewButton({
+              view: panelSidebarView(panel),
+              Icon: PANEL_ICONS[panel.icon ?? ""] ?? PuzzlePiece,
+              title: panel.title,
+            }),
       )}
       <button
         type="button"
         className="activity-bar__item"
-        title="Settings"
+        title={`Settings (${keysFor("openSettings")})`}
         aria-label="Settings"
         onClick={onOpenSettings}
       >

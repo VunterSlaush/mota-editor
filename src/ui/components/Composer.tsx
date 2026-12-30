@@ -120,6 +120,8 @@ interface Props {
    *  pickers show it so the toolbar reflects what the user picked, and
    *  mark it so they never mistake it for what is running. */
   pendingSpec?: { readonly model?: string; readonly effort?: string };
+  /** Goes up each time the keyboard asks for the text box. */
+  focusAsked: number;
 }
 
 /**
@@ -162,6 +164,7 @@ export function Composer({
   onSelectModel,
   onSelectEffort,
   pendingSpec,
+  focusAsked,
 }: Props) {
   // One dismissal serves both menus: only one of them can be open, since
   // a word starts with either "/" or "@", never both.
@@ -172,6 +175,10 @@ export function Composer({
   const [userHeight, setUserHeight] = useState<number | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (focusAsked > 0) inputRef.current?.focus();
+  }, [focusAsked]);
 
   const commandNameSet = useMemo(() => commandNames(commands), [commands]);
 

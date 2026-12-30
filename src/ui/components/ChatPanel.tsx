@@ -1,4 +1,10 @@
-import { GitBranch, GitFork, NotePencil, TerminalWindow } from "@phosphor-icons/react";
+import {
+  GitBranch,
+  GitFork,
+  MagnifyingGlass,
+  NotePencil,
+  TerminalWindow,
+} from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AgentMode, PermissionPolicy } from "../../core/entities/agentSettings";
 import {
@@ -34,7 +40,9 @@ import {
 import type { OpenShellRequest, OpenShellResult } from "../../core/usecases/shells";
 import type { WorktreeItem } from "../../core/usecases/worktrees";
 import type { FileActions } from "../fileActions";
+import { keysFor } from "../platform";
 import { useDragWidth } from "../useDragWidth";
+import { useShortcuts } from "../useShortcuts";
 import {
   ActivityBar,
   ALL_SIDEBAR_VIEWS,
@@ -255,6 +263,8 @@ interface Props {
   onActivateTab: (tabId: string) => void;
   /** Everything a file row can do to the file it names. */
   fileActions: FileActions;
+  /** Goes up with each file saved in the app: git has news then. */
+  fileSaves: number;
   onPickFiles: () => Promise<string[]>;
   /** Save an image pasted into the composer; returns its file path. */
   onPasteImage: (bytes: Uint8Array, mimeType: string) => Promise<string>;
@@ -353,6 +363,7 @@ function Chat({
   onChangeSubtaskScope,
   onActivateTab,
   fileActions,
+  fileSaves,
   onPickFiles,
   onPasteImage,
   loadProjectFiles,
@@ -383,6 +394,9 @@ function Chat({
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
   const [rewindTarget, setRewindTarget] = useState<RewindTarget | null>(null);
+  // How often each was asked for: asking again brings the keyboard back.
+  const [findAsked, setFindAsked] = useState(0);
+  const [promptAsked, setPromptAsked] = useState(0);
 
   const currentBranch = changes?.branches.find((b) => b.current)?.name;
 
@@ -429,14 +443,25 @@ function Chat({
   );
   const closeRewind = useCallback(() => setRewindTarget(null), []);
   const showPlan = useCallback(() => onSelectRightPanel("plan"), [onSelectRightPanel]);
+  const closeFind = useCallback(() => setFindAsked(0), []);
   const closeRightPanel = useCallback(
     () => onSelectRightPanel(null),
     [onSelectRightPanel],
   );
-  const toggleTerminal = useCallback(
-    () => onSelectRightPanel(rightPanel === "terminal" ? null : "terminal"),
-    [onSelectRightPanel, rightPanel],
-  );
+  const toggleTerminal = () =>
+    onSelectRightPanel(rightPanel === "terminal" ? null : "terminal");
+  const toggleSidebar = (view: SidebarView) =>
+    onSelectSidebarView(shownSidebarView === view ? null : view);
+  const askToFind = () => setFindAsked((n) => n + 1);
+  useShortcuts({
+    newChat: tab.busy ? undefined : onNewChatOnDefaults,
+    find: askToFind,
+    focusPrompt: () => setPromptAsked((n) => n + 1),
+    showFiles: () => toggleSidebar("files"),
+    showChanges: () => toggleSidebar("changes"),
+    showHistory: () => toggleSidebar("history"),
+    toggleTerminal,
+  });
   const showAgentDiff = useCallback(
     (diff: AgentDiff) => setDiffTarget({ kind: "agent", ...diff }),
     [],
@@ -501,7 +526,7 @@ function Chat({
 
   // Reload git whenever the working tree may have moved: a turn starting
   // or ending, the running agent touching files, a git verb of our own
-  // starting or finishing, or the user asking.
+  // starting or finishing, a file saved in the app, or the user asking.
   // Reading git is safe mid-turn, so this stays live while the agent
   // works. Debounced, so a burst of edits costs one `git status`.
   // Loaded even with the panel closed, so the header branch stays live.
@@ -517,7 +542,14 @@ function Chat({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.busy, tab.project.id, tab.gitVerb, changesRefreshKey, fileChangingTools]);
+  }, [
+    tab.busy,
+    tab.project.id,
+    tab.gitVerb,
+    changesRefreshKey,
+    fileChangingTools,
+    fileSaves,
+  ]);
 
   // Refresh the session list whenever the history view is open: on the
   // tab going idle (a finished turn may have added or updated a
@@ -554,19 +586,6 @@ function Chat({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownSidebarView, tab.busy, tab.project.id, historyRefreshKey]);
-
-  // Ctrl+` — the binding every editor uses for this. Registered here
-  // rather than in a global map because the app has no shortcut registry
-  // and one panel does not justify inventing one.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "`" || !(e.ctrlKey || e.metaKey) || e.altKey) return;
-      e.preventDefault();
-      toggleTerminal();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [toggleTerminal]);
 
   return (
     <main className="chat-panel">
@@ -645,7 +664,7 @@ function Chat({
             type="button"
             className="new-chat-button"
             disabled={tab.busy}
-            title="New chat — clears the screen, starts a fresh agent context, and returns the tab to your defaults"
+            title={`New chat (${keysFor("newChat")}) — clears the screen, starts a fresh agent context, and returns the tab to your defaults`}
             onClick={onNewChatOnDefaults}
           >
             <NotePencil size={14} aria-hidden="true" />
@@ -668,6 +687,15 @@ function Chat({
           </label>
           <button
             type="button"
+            className="icon-button"
+            aria-label="Find in chat"
+            title={`Find in chat (${keysFor("find")})`}
+            onClick={askToFind}
+          >
+            <MagnifyingGlass size={16} />
+          </button>
+          <button
+            type="button"
             className={`icon-button ${rightPanel === "terminal" ? "icon-button--on" : ""} ${
               shellRunning ? "icon-button--running" : ""
             }`}
@@ -675,8 +703,8 @@ function Chat({
             aria-pressed={rightPanel === "terminal"}
             title={
               shellRunning
-                ? "Terminal (Ctrl+`) — a command is running"
-                : "Terminal (Ctrl+`)"
+                ? `Terminal (${keysFor("toggleTerminal")}) — a command is running`
+                : `Terminal (${keysFor("toggleTerminal")})`
             }
             onClick={toggleTerminal}
           >
@@ -833,6 +861,8 @@ function Chat({
             modelProblems={modelProblems}
             discoverModels={discoverModels}
             onExecutePlanInFreshSession={onExecutePlanInFreshSession}
+            findAsked={findAsked}
+            onCloseFind={closeFind}
           />
           {tab.contextFullPercent !== undefined && (
             <ContextFullBar
@@ -884,6 +914,7 @@ function Chat({
             onSelectModel={onSelectModel}
             onSelectEffort={onSelectEffort}
             pendingSpec={tab.pendingSpec}
+            focusAsked={promptAsked}
           />
         </div>
         {shownRightPanel && (

@@ -1,17 +1,22 @@
-import { CaretDown, CaretUp, MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
+import { MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShellSession } from "../../core/entities/shellSession";
 import { shellExitLabel } from "../../core/entities/shellSession";
-import { terminalSearchIntent } from "../../core/entities/terminalSearch";
+import {
+  NO_RESULTS,
+  type SearchDirection,
+  type SearchResults,
+} from "../../core/entities/textSearch";
 import type { OpenShellRequest, OpenShellResult } from "../../core/usecases/shells";
+import { keysFor } from "../platform";
 import {
   forgetXterm,
   rememberXterm,
   restyleAll,
   xtermFor,
 } from "../terminals/shellRegistry";
-import type { SearchResults } from "../terminals/xtermSession";
 import { createXtermSession } from "../terminals/xtermSession";
+import { FindBar } from "./FindBar";
 
 interface Props {
   sessions: readonly ShellSession[];
@@ -34,13 +39,6 @@ interface Props {
 
 /** Before the panel has been measured, every terminal starts here. */
 const UNMEASURED = { cols: 80, rows: 24 };
-
-/** No search yet — what the bar shows before a query finds anything. */
-const NO_RESULTS: SearchResults = { current: 0, total: 0 };
-
-/** Cmd is the app's modifier on macOS; Ctrl stays the shell's there. */
-const IS_MAC = navigator.userAgent.includes("Mac");
-const SEARCH_SHORTCUT = IS_MAC ? "Cmd+F" : "Ctrl+F";
 
 /**
  * UI — the user's terminals, as a right-side section of the chat.
@@ -192,7 +190,7 @@ export function TerminalPanel({
   );
 
   const step = useCallback(
-    (direction: "next" | "previous") => {
+    (direction: SearchDirection) => {
       const xterm = activeShellId ? xtermFor(activeShellId) : undefined;
       if (!xterm || !query) return;
       if (direction === "next") xterm.findNext(query);
@@ -251,7 +249,7 @@ export function TerminalPanel({
             type="button"
             className="icon-button"
             aria-label="Search the terminal"
-            title={`Search (${SEARCH_SHORTCUT})`}
+            title={`Search (${keysFor("find")})`}
             onClick={openSearch}
           >
             <MagnifyingGlass />
@@ -269,7 +267,7 @@ export function TerminalPanel({
             type="button"
             className="icon-button"
             aria-label="Hide terminal"
-            title="Hide terminal (Ctrl+`)"
+            title={`Hide terminal (${keysFor("toggleTerminal")})`}
             onClick={onClosePanel}
           >
             <X />
@@ -281,124 +279,18 @@ export function TerminalPanel({
           so the bar is a sibling laid over it, not a child. */}
       <div className="terminal-side__stage">
         {query !== null && (
-          <TerminalSearchBar
+          <FindBar
+            label="Find in terminal"
             query={query}
             results={results}
             onQueryChange={searchFor}
-            onNext={() => step("next")}
-            onPrevious={() => step("previous")}
+            onStep={step}
             onClose={closeSearch}
           />
         )}
         <div className="terminal-side__body" ref={hostRef} />
       </div>
     </aside>
-  );
-}
-
-/**
- * UI — the terminal's find bar. Type to search, Enter and Shift+Enter to
- * step through the matches, Escape to leave.
- *
- * Laid over the terminal rather than stacked above it: a bar that took
- * its own row would shrink the pty by one, and every full-screen program
- * running in it would redraw the moment someone pressed Ctrl+F.
- */
-function TerminalSearchBar({
-  query,
-  results,
-  onQueryChange,
-  onNext,
-  onPrevious,
-  onClose,
-}: {
-  query: string;
-  results: SearchResults;
-  onQueryChange: (query: string) => void;
-  onNext: () => void;
-  onPrevious: () => void;
-  onClose: () => void;
-}) {
-  const field = useRef<HTMLInputElement>(null);
-
-  // Opened by a keystroke in the terminal, so the caret has to be moved
-  // here or the next letter typed would go to the shell.
-  useEffect(() => {
-    field.current?.focus();
-    field.current?.select();
-  }, []);
-
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    // Pressed again with the bar already up, Ctrl+F selects what is in
-    // it — the same second press every editor answers this way.
-    if (terminalSearchIntent(e, { isMac: IS_MAC })) {
-      e.preventDefault();
-      field.current?.select();
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-      return;
-    }
-    if (e.key !== "Enter") return;
-    e.preventDefault();
-    if (e.shiftKey) onPrevious();
-    else onNext();
-  };
-
-  const found = results.total > 0;
-  return (
-    <search className="terminal-search">
-      <MagnifyingGlass className="terminal-search__icon" size={13} />
-      <input
-        ref={field}
-        className="terminal-search__input"
-        value={query}
-        placeholder="Find in terminal"
-        aria-label="Find in terminal"
-        spellCheck={false}
-        onChange={(e) => onQueryChange(e.target.value)}
-        onKeyDown={onKeyDown}
-      />
-      <span
-        className={`terminal-search__count ${
-          query && !found ? "terminal-search__count--none" : ""
-        }`}
-        aria-live="polite"
-      >
-        {!query ? "" : found ? `${results.current}/${results.total}` : "no matches"}
-      </span>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label="Previous match"
-        title="Previous match (Shift+Enter)"
-        disabled={!found}
-        onClick={onPrevious}
-      >
-        <CaretUp size={13} />
-      </button>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label="Next match"
-        title="Next match (Enter)"
-        disabled={!found}
-        onClick={onNext}
-      >
-        <CaretDown size={13} />
-      </button>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label="Close find bar"
-        title="Close (Escape)"
-        onClick={onClose}
-      >
-        <X size={13} />
-      </button>
-    </search>
   );
 }
 

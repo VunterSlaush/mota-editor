@@ -34,6 +34,15 @@ export class SwitchTab {
     if (!tab) return;
     await this.execute(tab.project.id);
   }
+
+  /** Activate the tab beside this one, going round at either end. */
+  async step(direction: "next" | "previous"): Promise<void> {
+    const { tabs, activeTabId } = this.store.getState();
+    if (tabs.length < 2) return;
+    const at = tabs.findIndex((tab) => tab.project.id === activeTabId);
+    const by = direction === "next" ? 1 : -1;
+    await this.byIndex((at + by + tabs.length) % tabs.length);
+  }
 }
 
 /** Use case — choose which AI provider drives a project's chat. */

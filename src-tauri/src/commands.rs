@@ -588,60 +588,6 @@ fn project_file(project_path: &str, path: &str) -> Result<String, String> {
     Ok(shell_path(as_str).to_owned())
 }
 
-/// How much markdown the in-app viewer will take. Past this it is not a
-/// document anyone reads in a modal, and shipping it through the bridge
-/// would freeze the webview while it arrived.
-const MAX_MARKDOWN_BYTES: u64 = 2 * 1024 * 1024;
-
-/// Read one of the project's markdown files, for the viewer that shows it
-/// inside the app rather than handing it to the OS (ADR-0019).
-///
-/// `path` is project-relative, exactly as the file tree lists it.
-#[tauri::command]
-pub async fn read_project_markdown(
-    project_path: String,
-    path: String,
-) -> Result<String, String> {
-    run_blocking(move || read_markdown_in_project(&project_path, &path)).await
-}
-
-/// The read itself, separated from the command so it can be tested
-/// against a real folder without a Tauri runtime.
-///
-/// The path is repo-controlled, so it goes through the same confinement
-/// every other outside-supplied path does: a symlink or a `..` in a
-/// hostile repo must not turn "show this README" into "read anything on
-/// the disk".
-fn read_markdown_in_project(project_path: &str, path: &str) -> Result<String, String> {
-    let requested = std::path::Path::new(project_path).join(path);
-    let file =
-        crate::fs_confine::confine_to_project(project_path, &requested.to_string_lossy(), true)?;
-    if !is_markdown(&file) {
-        return Err(format!("{path} is not a markdown file."));
-    }
-    let about = std::fs::metadata(&file).map_err(|e| format!("Could not open {path}: {e}"))?;
-    if !about.is_file() {
-        return Err(format!("{path} is not a file."));
-    }
-    if about.len() > MAX_MARKDOWN_BYTES {
-        return Err(format!("{path} is too big to preview — open it in your editor."));
-    }
-    std::fs::read_to_string(&file).map_err(|e| match e.kind() {
-        std::io::ErrorKind::InvalidData => format!("{path} is not UTF-8 text."),
-        _ => format!("Could not read {path}: {e}"),
-    })
-}
-
-/// Extension only, and case-insensitively: the disk is case-insensitive
-/// on two of the three platforms, so `README.MD` is the same document.
-fn is_markdown(file: &std::path::Path) -> bool {
-    file.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
-        })
-}
-
 /// Open the user extensions folder (`~/.mota/extensions`) in the system
 /// file manager, creating it first so a fresh install has somewhere to
 /// drop an extension into.
@@ -844,52 +790,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_markdown_file_from_the_project() {
-        let (_dir, root) = project_with("README.md", "# Title\n");
-
-        assert_eq!(read_markdown_in_project(&root, "README.md").unwrap(), "# Title\n");
-    }
-
-    #[test]
-    fn reads_one_nested_in_a_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("docs")).unwrap();
-        std::fs::write(dir.path().join("docs").join("adr.md"), "body").unwrap();
-        let root = dir.path().to_str().unwrap();
-
-        assert_eq!(read_markdown_in_project(root, "docs/adr.md").unwrap(), "body");
-    }
-
-    #[test]
-    fn refuses_a_file_that_is_not_markdown() {
-        let (_dir, root) = project_with("main.rs", "fn main() {}");
-
-        let error = read_markdown_in_project(&root, "main.rs").unwrap_err();
-        assert!(error.contains("not a markdown file"), "unexpected: {error}");
-    }
-
-    #[test]
-    fn refuses_to_leave_the_project_folder() {
-        let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("secret.md"), "private").unwrap();
-        let (_dir, root) = project_with("README.md", "ok");
-        let folder = outside.path().file_name().unwrap().to_str().unwrap();
-        let escape = format!("../{folder}/secret.md");
-
-        assert!(read_markdown_in_project(&root, &escape).is_err());
-    }
-
-    #[test]
-    fn refuses_a_markdown_file_bigger_than_the_viewer_takes() {
-        let (_dir, root) = project_with("huge.md", "");
-        let huge = vec![b'x'; (MAX_MARKDOWN_BYTES + 1) as usize];
-        std::fs::write(std::path::Path::new(&root).join("huge.md"), huge).unwrap();
-
-        let error = read_markdown_in_project(&root, "huge.md").unwrap_err();
-        assert!(error.contains("too big"), "unexpected: {error}");
-    }
-
-    #[test]
     fn resolves_a_project_file_for_the_desktop_openers() {
         let (_dir, root) = project_with("README.md", "ok");
 
@@ -915,16 +815,6 @@ mod tests {
         std::fs::create_dir(dir.path().join("src")).unwrap();
 
         let error = project_file(dir.path().to_str().unwrap(), "src").unwrap_err();
-        assert!(error.contains("not a file"), "unexpected: {error}");
-    }
-
-    #[test]
-    fn refuses_a_folder_that_happens_to_end_in_md() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("notes.md")).unwrap();
-        let root = dir.path().to_str().unwrap();
-
-        let error = read_markdown_in_project(root, "notes.md").unwrap_err();
         assert!(error.contains("not a file"), "unexpected: {error}");
     }
 }

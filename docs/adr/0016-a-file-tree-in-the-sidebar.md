@@ -1,7 +1,8 @@
 # ADR-0016 — A file tree in the sidebar, listed by git first
 
 - Status: accepted; the listing decision superseded by ADR-0017 (the disk is
-  the listing, ignored files included)
+  the listing, ignored files included), and "clicking a file leaves the app" by
+  ADR-0034 (text is edited in the app)
 - Date: 2026-08-21
 - Relates to: ADR-0013 (declarative sidebar panels — the slot this fills),
   ADR-0001 (lightweight is the product)

@@ -319,3 +319,37 @@ describe("SwitchTab.byIndex", () => {
     expect(workspace.saved?.activeTabId).toBe("t3");
   });
 });
+
+describe("SwitchTab.step", () => {
+  function strip(...ids: string[]) {
+    const store = new Store();
+    for (const id of ids)
+      store.dispatch({
+        type: "tab/opened",
+        project: newProject(id, `/work/${id}`, DEFAULTS),
+      });
+    return { store, switchTab: new SwitchTab(store, new FakeWorkspaceStore()) };
+  }
+
+  it("goes to the tab beside, and round at either end", async () => {
+    const { store, switchTab } = strip("t1", "t2", "t3");
+    const seen: (string | null)[] = [];
+
+    for (const direction of ["next", "next", "previous", "previous"] as const) {
+      await switchTab.step(direction);
+      seen.push(store.getState().activeTabId);
+    }
+
+    expect(seen).toEqual(["t1", "t2", "t1", "t3"]);
+  });
+
+  it("stays where it is with one tab, or none", async () => {
+    const one = strip("t1");
+    await one.switchTab.step("next");
+    expect(one.store.getState().activeTabId).toBe("t1");
+
+    const none = strip();
+    await none.switchTab.step("previous");
+    expect(none.store.getState().activeTabId).toBeNull();
+  });
+});

@@ -11,10 +11,10 @@ import { themeById } from "../core/entities/theme";
 import { UPDATE_EXTENSIONS_COMMAND } from "../core/entities/updateExtensionsGuide";
 import { applyZoomIntent, zoomFactor, zoomIntent } from "../core/entities/zoom";
 import type { ShellSize } from "../core/ports/shellPort";
-import type { TabState } from "../core/state/appState";
 import { activeTab } from "../core/state/appState";
 import type { FreshSessionSpec } from "../core/usecases/executePlanInFreshSession";
 import type { GitChanges } from "../core/usecases/loadGitChanges";
+import type { QuitCost } from "../core/usecases/quitApp";
 import type { RewindScope } from "../core/usecases/rewind";
 import type { OpenShellRequest } from "../core/usecases/shells";
 import type { AppContext } from "../wiring/context";
@@ -27,8 +27,9 @@ import type { ExtensionPanelsView } from "./components/ExtensionPanel";
 import { SettingsModal, type SettingsSection } from "./components/SettingsModal";
 import { TabBar } from "./components/TabBar";
 import { TooltipLayer } from "./components/TooltipLayer";
-import { projectFileActions } from "./fileActions";
 import { useAppState } from "./useAppState";
+import { useFileWindow } from "./useFileWindow";
+import { useShortcuts } from "./useShortcuts";
 
 /**
  * UI — the application shell: tab bar on top, active project's chat below.
@@ -54,10 +55,10 @@ export function App({ context }: { context: AppContext }) {
   // The section settings are open on, or null while they are closed.
   const [settingsAt, setSettingsAt] = useState<SettingsSection | null>(null);
   const settingsOpen = settingsAt !== null;
-  // The tab a close is waiting on an answer about, and the tabs a quit
-  // is. Null in both cases means nothing was asked.
+  // The tab a close is waiting on an answer about, and what a quit would
+  // cost. Null in both cases means nothing was asked.
   const [closingTabId, setClosingTabId] = useState<string | null>(null);
-  const [quitBlockedBy, setQuitBlockedBy] = useState<readonly TabState[] | null>(null);
+  const [quitCost, setQuitCost] = useState<QuitCost | null>(null);
   const [supportsCow, setSupportsCow] = useState<boolean | null>(null);
   // Last-known git changes per project. ChatPanel remounts on every tab
   // switch (it is keyed by project id), so its own state starts empty;
@@ -151,7 +152,7 @@ export function App({ context }: { context: AppContext }) {
   // is allowed through is the use case's call — this only paints the
   // question when the answer is "ask".
   useEffect(() => {
-    context.quitApp.guard(setQuitBlockedBy);
+    context.quitApp.guard(setQuitCost);
     return () => context.quitApp.stopGuarding();
   }, [context]);
 
@@ -244,12 +245,9 @@ export function App({ context }: { context: AppContext }) {
     () => context.listProjectFiles.execute(activeProjectId),
     [context, activeProjectId],
   );
-  // Bound once per project rather than per render: the chat memoizes a
-  // callback on this, and a fresh object each time would re-run it.
-  const fileActions = useMemo(
-    () => projectFileActions(tab?.project.path ?? ""),
-    [tab?.project.path],
-  );
+  // Its actions are bound once per project rather than per render: the
+  // chat memoizes a callback on them.
+  const fileWindow = useFileWindow(context.editFile, projectPath);
   const respondPermission = useCallback(
     (requestId: string, optionId: string) =>
       void context.respondPermission.execute(activeProjectId, requestId, optionId),
@@ -317,7 +315,14 @@ export function App({ context }: { context: AppContext }) {
     [context],
   );
   const cancelCloseTab = useCallback(() => setClosingTabId(null), []);
-  const cancelQuit = useCallback(() => setQuitBlockedBy(null), []);
+  const cancelQuit = useCallback(() => setQuitCost(null), []);
+  useShortcuts({
+    openFolder: () => void context.openProject.execute(),
+    closeTab: tab ? () => requestCloseTab(tab.project.id) : undefined,
+    nextTab: () => void context.switchTab.step("next"),
+    previousTab: () => void context.switchTab.step("previous"),
+    openSettings: () => setSettingsAt("defaults"),
+  });
 
   // Stable identity: these reach a component that creates and holds live
   // xterm instances in effects, and a fresh object every render would
@@ -514,7 +519,8 @@ export function App({ context }: { context: AppContext }) {
             context.subtasks.changeScope(tab.project.id, scope)
           }
           onActivateTab={(tabId) => void context.switchTab.execute(tabId)}
-          fileActions={fileActions}
+          fileActions={fileWindow.actions}
+          fileSaves={fileWindow.saves}
           onRespondPermission={respondPermission}
           onAnswerQuestion={answerQuestion}
           onRespondLink={respondLink}
@@ -606,6 +612,7 @@ export function App({ context }: { context: AppContext }) {
           onClose={closeSettings}
         />
       )}
+      {fileWindow.window}
       {closingTab && (
         <ConfirmDialog
           title={`${tabLabel(closingTab.project)} is still working`}
@@ -618,22 +625,17 @@ export function App({ context }: { context: AppContext }) {
           }}
         />
       )}
-      {quitBlockedBy && quitBlockedBy.length > 0 && (
+      {quitCost && (
         <ConfirmDialog
-          title={
-            quitBlockedBy.length === 1
-              ? "A tab is still working"
-              : `${quitBlockedBy.length} tabs are still working`
-          }
-          message="Quitting stops every turn the agents are running. They can't be resumed afterwards — the conversations stay in History, but the work in flight is lost."
-          detail={quitBlockedBy.map((t) => ({
+          {...quitQuestion(quitCost)}
+          detail={quitCost.working.map((t) => ({
             id: t.project.id,
             label: tabLabel(t.project),
           }))}
           confirmLabel="Quit anyway"
           onCancel={cancelQuit}
           onConfirm={() => {
-            setQuitBlockedBy(null);
+            setQuitCost(null);
             void context.quitApp.execute();
           }}
         />
@@ -656,4 +658,25 @@ export function App({ context }: { context: AppContext }) {
 
 function panelCacheKey(panel: ExtensionPanelRef, projectId: string): string {
   return `${panel.extensionId}:${panel.panelId}:${projectId}`;
+}
+
+function quitQuestion({ working, unsavedFile }: QuitCost): {
+  title: string;
+  message: string;
+} {
+  const lost = unsavedFile && `What you changed in ${unsavedFile} isn't saved.`;
+  if (working.length === 0)
+    return {
+      title: "A file isn't saved",
+      message: `${lost} Quitting now loses it.`,
+    };
+  const stops =
+    "Quitting stops every turn the agents are running. They can't be resumed afterwards — the conversations stay in History, but the work in flight is lost.";
+  return {
+    title:
+      working.length === 1
+        ? "A tab is still working"
+        : `${working.length} tabs are still working`,
+    message: lost ? `${stops} ${lost}` : stops,
+  };
 }

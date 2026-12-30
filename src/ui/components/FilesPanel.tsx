@@ -26,14 +26,13 @@ import type { FileKind, FileRow } from "../../core/entities/fileTree";
 import {
   buildFileTree,
   fileKind,
-  rendersInApp,
+  opensIn,
   visibleRows,
 } from "../../core/entities/fileTree";
 import type { FileActions } from "../fileActions";
 import { fileName, parentDir } from "../fileName";
 import type { Point } from "./contextMenuPlacement";
 import { FileContextMenu } from "./FileContextMenu";
-import { MarkdownFileModal } from "./MarkdownFileModal";
 
 interface Props {
   /** Every file in the project, flat. Stable across renders, or the
@@ -72,15 +71,12 @@ const KIND_ICONS: Readonly<Record<FileKind, Icon>> = {
 /**
  * UI — the project's own files, as a tree.
  *
- * Clicking a markdown file opens it here, rendered: the app already
- * carries a markdown renderer for agent output, and a README is the file
- * you most often want to glance at without leaving (ADR-0019). Everything
- * else still goes to the operating system, which opens it in whatever the
- * user has that kind of file associated with — this app drives agents,
- * and pretending to be an editor would mean carrying one.
+ * Clicking a file opens it where its kind opens (ADR-0034): markdown as a
+ * page and text to edit, both in this app; a picture or a web page in
+ * whatever the user has it associated with.
  *
- * A secondary click on a file offers the rest of that: open it with
- * something other than the default, or go find it in the file manager.
+ * A secondary click on a file offers the other ways: edit it, open it in
+ * its default app, or go find it in the file manager.
  *
  * Folders start closed. Opening one is the only state the panel keeps, and
  * it is deliberately not kept anywhere else — switching tabs and coming
@@ -97,8 +93,6 @@ export function FilesPanel({ loadProjectFiles, fileActions }: Props) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [openError, setOpenError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  /** The markdown file on screen, or null while none is. */
-  const [viewing, setViewing] = useState<string | null>(null);
   /** The file whose secondary-click menu is up, and where it was clicked. */
   const [menu, setMenu] = useState<{ path: string; cursor: Point } | null>(null);
 
@@ -136,11 +130,7 @@ export function FilesPanel({ loadProjectFiles, fileActions }: Props) {
     void act().then(setOpenError);
   };
 
-  const open = (path: string) => {
-    setOpenError(null);
-    if (rendersInApp(fileName(path))) setViewing(path);
-    else attempt(() => fileActions.open(path));
-  };
+  const open = (path: string) => attempt(() => fileActions.open(path));
 
   return (
     <aside className="files">
@@ -223,24 +213,30 @@ export function FilesPanel({ loadProjectFiles, fileActions }: Props) {
           path={menu.path}
           cursor={menu.cursor}
           onOpen={() => open(menu.path)}
+          onEdit={
+            canEditToo(menu.path)
+              ? () => attempt(() => fileActions.edit(menu.path))
+              : undefined
+          }
+          onOpenOutside={
+            opensIn(fileName(menu.path)) === "system"
+              ? undefined
+              : () => attempt(() => fileActions.openOutside(menu.path))
+          }
           onOpenWith={() => attempt(() => fileActions.openWith(menu.path))}
           onReveal={() => attempt(() => fileActions.reveal(menu.path))}
           onClose={() => setMenu(null)}
         />
       )}
-      {viewing && (
-        <MarkdownFileModal
-          path={viewing}
-          load={() => fileActions.readMarkdown(viewing)}
-          onOpenExternally={() => {
-            setViewing(null);
-            attempt(() => fileActions.open(viewing));
-          }}
-          onClose={() => setViewing(null)}
-        />
-      )}
     </aside>
   );
+}
+
+/** Whether "Edit" would say something "Open" does not: a page has its text
+ *  behind it, and a picture has none. */
+function canEditToo(path: string): boolean {
+  const name = fileName(path);
+  return opensIn(name) !== "editor" && fileKind(name) !== "image";
 }
 
 /** A row's secondary click, as the handler the menu needs: the webview's

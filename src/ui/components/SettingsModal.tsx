@@ -4,6 +4,7 @@ import {
   FlowArrow,
   Gauge,
   GitFork,
+  Keyboard,
   Palette,
   PlugsConnected,
   PuzzlePiece,
@@ -35,6 +36,7 @@ import { SettingsExtensions } from "./SettingsExtensions";
 import { SettingsInsights } from "./SettingsInsights";
 import { SettingsProviders } from "./SettingsProviders";
 import { type RemoteView, SettingsRemote } from "./SettingsRemote";
+import { SettingsShortcuts } from "./SettingsShortcuts";
 import { SettingsSubtasks } from "./SettingsSubtasks";
 import { SettingsTerminal } from "./SettingsTerminal";
 import { SettingsTheme } from "./SettingsTheme";
@@ -55,6 +57,7 @@ export type SettingsSection =
   | "remote"
   | "usage"
   | "insights"
+  | "shortcuts"
   | "theme";
 
 interface Props {
@@ -118,6 +121,7 @@ const SECTIONS: readonly { id: SettingsSection; label: string; Icon: typeof Slid
     { id: "remote", label: "Remote control", Icon: DeviceMobile },
     { id: "usage", label: "Usage", Icon: Gauge },
     { id: "insights", label: "Insights", Icon: ChartBar },
+    { id: "shortcuts", label: "Shortcuts", Icon: Keyboard },
     { id: "theme", label: "Theme", Icon: Palette },
   ];
 
@@ -246,6 +250,7 @@ export function SettingsModal({
               readLog={readExtensionLog}
             />
           )}
+          {section === "shortcuts" && <SettingsShortcuts />}
           {section === "providers" && (
             <SettingsProviders probe={probeProvider} signIn={signInProvider} />
           )}

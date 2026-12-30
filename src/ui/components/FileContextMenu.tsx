@@ -1,4 +1,10 @@
-import { ArrowSquareOut, FolderOpen, SelectionPlus } from "@phosphor-icons/react";
+import {
+  ArrowSquareOut,
+  FileText,
+  FolderOpen,
+  PencilSimple,
+  SelectionPlus,
+} from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { CAN_OPEN_WITH, fileManagerName } from "../fileActions";
 import { fileName } from "../fileName";
@@ -9,17 +15,20 @@ interface Props {
   path: string;
   /** Where the secondary click landed, in viewport coordinates. */
   cursor: Point;
-  /** The row's own default action — the in-app viewer for markdown, the
-   *  OS for everything else — so "Open" and a left click agree. */
+  /** The row's own default action, so "Open" and a left click agree. */
   onOpen: () => void;
+  /** Absent when that is what opening it does, or for a picture. */
+  onEdit?: () => void;
+  /** Absent when that is what opening it does. */
+  onOpenOutside?: () => void;
   onOpenWith: () => void;
   onReveal: () => void;
   onClose: () => void;
 }
 
 /**
- * UI — a file row's secondary-click menu: open it, open it with something
- * else, or go find it on disk.
+ * UI — a file row's secondary-click menu: open it, here or in another app,
+ * or go find it on disk.
  *
  * "Open with" is left out where the desktop has no chooser to hand the
  * file to; an item that always fails is worse than one that isn't there.
@@ -31,6 +40,8 @@ export function FileContextMenu({
   path,
   cursor,
   onOpen,
+  onEdit,
+  onOpenOutside,
   onOpenWith,
   onReveal,
   onClose,
@@ -91,8 +102,28 @@ export function FileContextMenu({
         className="context-menu__item"
         onClick={choose(onOpen)}
       >
-        <ArrowSquareOut size={14} /> Open
+        <FileText size={14} /> Open
       </button>
+      {onEdit && (
+        <button
+          type="button"
+          role="menuitem"
+          className="context-menu__item"
+          onClick={choose(onEdit)}
+        >
+          <PencilSimple size={14} /> Edit
+        </button>
+      )}
+      {onOpenOutside && (
+        <button
+          type="button"
+          role="menuitem"
+          className="context-menu__item"
+          onClick={choose(onOpenOutside)}
+        >
+          <ArrowSquareOut size={14} /> Open in the default app
+        </button>
+      )}
       {CAN_OPEN_WITH && (
         <button
           type="button"

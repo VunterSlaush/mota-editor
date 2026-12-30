@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFileTree, fileKind, rendersInApp, visibleRows } from "./fileTree";
+import { buildFileTree, fileKind, opensIn, visibleRows } from "./fileTree";
 
 /** Names at the top level, in the order the tree puts them. */
 const topNames = (paths: readonly string[]) =>
@@ -137,25 +137,29 @@ describe("fileKind", () => {
   });
 });
 
-describe("rendersInApp", () => {
-  it("claims the markdown the app can render itself", () => {
-    expect(rendersInApp("README.md")).toBe(true);
-    expect(rendersInApp("notes.markdown")).toBe(true);
+describe("opensIn", () => {
+  it("shows markdown as a page, however the extension is spelled", () => {
+    expect(opensIn("README.md")).toBe("page");
+    expect(opensIn("notes.markdown")).toBe("page");
+    expect(opensIn("README.MD")).toBe("page");
   });
 
-  it("spells the extension case-insensitively, as the disk does", () => {
-    expect(rendersInApp("README.MD")).toBe(true);
+  it("leaves what is there to be looked at to the system", () => {
+    expect(opensIn("icon.png")).toBe("system");
+    expect(opensIn("logo.svg")).toBe("system");
+    expect(opensIn("slides.html")).toBe("system");
   });
 
-  it("leaves every other kind to the operating system", () => {
-    expect(rendersInApp("App.tsx")).toBe(false);
-    expect(rendersInApp("icon.png")).toBe(false);
-    expect(rendersInApp("LICENSE")).toBe(false);
+  it("edits everything else, with or without an extension", () => {
+    expect(opensIn("App.tsx")).toBe("editor");
+    expect(opensIn("Page.vue")).toBe("editor");
+    expect(opensIn("LICENSE")).toBe("editor");
+    expect(opensIn(".env")).toBe("editor");
   });
 
   it("does not read a dotfile's name as an extension", () => {
     // A file actually named ".md" is a dotfile, not a markdown document.
-    expect(rendersInApp(".md")).toBe(false);
+    expect(opensIn(".md")).toBe("editor");
   });
 });
 

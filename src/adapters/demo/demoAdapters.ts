@@ -41,7 +41,11 @@ import type {
 import type { McpProbe, McpProbeResult } from "../../core/ports/mcpProbe";
 import type { NotificationPort } from "../../core/ports/notificationPort";
 import type { PhoneAlertPort } from "../../core/ports/phoneAlertPort";
-import type { ProjectFiles } from "../../core/ports/projectFiles";
+import type {
+  ProjectFile,
+  ProjectFiles,
+  ProjectText,
+} from "../../core/ports/projectFiles";
 import type { ProviderProbe, ProviderStatus } from "../../core/ports/providerProbe";
 import type { PairingCode, RemoteEvents, RemotePort } from "../../core/ports/remotePort";
 import type { ShellHistorySource } from "../../core/ports/shellHistorySource";
@@ -654,17 +658,39 @@ export class DemoGit implements GitPort {
  * a few kinds of file, and the ignored file git would have hidden.
  */
 export class DemoProjectFiles implements ProjectFiles {
-  async walk(): Promise<string[]> {
-    return [
-      ".env",
-      "README.md",
-      "docs/ARCHITECTURE.md",
-      "src/ui/App.tsx",
+  private readonly files = new Map([
+    [".env", "PORT=1420\n"],
+    ["README.md", "# Shop\n\nA small shop, to **try things out** on.\n"],
+    ["docs/ARCHITECTURE.md", "# Architecture\n\n- `core` knows nobody\n- `ui` draws\n"],
+    ["src/ui/App.tsx", "export function App() {\n  return <main>Shop</main>;\n}\n"],
+    [
       "src/ui/components/Composer.tsx",
-      "src/core/entities/fileMention.ts",
-      "src/core/state/appState.ts",
-      "src-tauri/src/git.rs",
-    ];
+      "export function Composer() {\n  return null;\n}\n",
+    ],
+    ["src/core/entities/fileMention.ts", 'export const MENTION = "@";\n'],
+    ["src/core/state/appState.ts", "export const initialState = {};\n"],
+    ["src-tauri/src/git.rs", 'pub fn branch() -> String {\n    "main".into()\n}\n'],
+  ]);
+
+  async walk(): Promise<string[]> {
+    return [...this.files.keys()];
+  }
+
+  /** What is in a file is as good a mark of what is in it as any. */
+  async readText({ path }: ProjectFile): Promise<ProjectText | null> {
+    const text = this.files.get(path);
+    if (text === undefined) throw new Error(`${path} is not in the demo project.`);
+    return { text, version: text };
+  }
+
+  async writeText(
+    { path }: ProjectFile,
+    text: string,
+    replacing: string | null,
+  ): Promise<string | null> {
+    if (replacing !== null && this.files.get(path) !== replacing) return null;
+    this.files.set(path, text);
+    return text;
   }
 }
 

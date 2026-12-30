@@ -1,7 +1,8 @@
 # ADR-0019 — Markdown opens in the app; everything else still leaves
 
 - Status: accepted; supersedes ADR-0016's "clicking a file leaves the app" for
-  markdown only
+  markdown only. "Read-only", "every other kind still leaves" and "no generic
+  `read_file`" are superseded by ADR-0034 (text is edited in the app)
 - Date: 2026-09-01
 - Relates to: ADR-0016 (the file tree), ADR-0017 (the disk is the listing),
   ADR-0001 (lightweight is the product)

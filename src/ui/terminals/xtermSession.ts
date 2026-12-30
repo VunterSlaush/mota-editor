@@ -3,11 +3,10 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Terminal } from "@xterm/xterm";
 import { terminalClipboardIntent } from "../../core/entities/terminalClipboard";
 import { terminalSearchIntent } from "../../core/entities/terminalSearch";
+import type { SearchResults } from "../../core/entities/textSearch";
 import type { ShellSize } from "../../core/ports/shellPort";
+import { IS_MAC } from "../platform";
 import "@xterm/xterm/css/xterm.css";
-
-/** Cmd is the clipboard modifier there; Ctrl stays the shell's. */
-const IS_MAC = navigator.userAgent.includes("Mac");
 
 /**
  * UI — one xterm.js instance and the DOM plumbing around it.
@@ -42,13 +41,6 @@ export interface XtermSession {
   /** Drop the highlights and the match the search selected. */
   clearSearch(): void;
   dispose(): void;
-}
-
-/** Where a search got to: which match is selected, out of how many. */
-export interface SearchResults {
-  /** 1-based for display; 0 when nothing is selected yet. */
-  readonly current: number;
-  readonly total: number;
 }
 
 /** What a terminal reports back to the app. */

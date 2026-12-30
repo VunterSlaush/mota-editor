@@ -34,13 +34,16 @@ import {
 } from "../../core/entities/message";
 import type { ModelCatalog } from "../../core/entities/modelCatalog";
 import type { ProviderId } from "../../core/entities/provider";
+import { runMentions } from "../../core/entities/textSearch";
 import { formatTokens } from "../../core/entities/tokens";
 import type { Row, RowStatus, RunSummary } from "../../core/entities/toolRun";
 import { groupToolRuns, segmentQuietRuns } from "../../core/entities/toolRun";
 import type { FreshSessionSpec } from "../../core/usecases/executePlanInFreshSession";
 import { fileName } from "../fileName";
+import { reveal, useFind } from "../useFind";
 import { CommandText } from "./CommandText";
 import { DisplayGuard } from "./DisplayGuard";
+import { FindBar } from "./FindBar";
 import { LinkCard } from "./LinkCard";
 import { Markdown } from "./MarkdownLite";
 import { PlanHandoff } from "./PlanHandoff";
@@ -98,6 +101,9 @@ interface Props {
   discoverModels: (provider: ProviderId) => Promise<void>;
   /** Hand this plan to a fresh session. Stable identity. */
   onExecutePlanInFreshSession: (spec: FreshSessionSpec) => void;
+  /** How many times finding was asked for; 0 while the find bar is closed. */
+  findAsked: number;
+  onCloseFind: () => void;
 }
 
 // Info stays visible: cancellations, fallback notices, and stop-reason
@@ -136,11 +142,22 @@ export function MessageList({
   modelProblems,
   discoverModels,
   onExecutePlanInFreshSession,
+  findAsked,
+  onCloseFind,
 }: Props) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const promptRef = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const [promptScrolledAway, setPromptScrolledAway] = useState(false);
+  // Runs opened by hand, by the id of their first message.
+  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
+  // Kept while the bar is closed, so that it opens on what was last sought.
+  const [sought, setSought] = useState("");
+  const query = findAsked > 0 ? sought : "";
+  const searching = query !== "";
+  const find = useFind(scrollerRef, query);
+  /** The match to stay on once the bar is gone and the runs fold up. */
+  const landing = useRef<Range | undefined>(undefined);
   const visible = useMemo(
     () => (verbose ? messages : messages.filter((m) => !QUIET_ROLES.has(m.role))),
     [messages, verbose],
@@ -170,9 +187,12 @@ export function MessageList({
 
   useLayoutEffect(() => {
     const el = scrollerRef.current;
-    if (el && following) el.scrollTop = el.scrollHeight;
+    if (el && landing.current) reveal(el, landing.current);
+    // Reading what was found is not following, wherever it was found.
+    else if (el && following && !searching) el.scrollTop = el.scrollHeight;
+    landing.current = undefined;
     syncPromptVisibility();
-  }, [contentKey, following, syncPromptVisibility]);
+  }, [contentKey, following, searching, syncPromptVisibility]);
 
   // A new turn always re-pins: sending a message means "show me".
   useEffect(() => {
@@ -187,6 +207,28 @@ export function MessageList({
       el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD;
     setFollowing(nearBottom);
     syncPromptVisibility();
+  };
+
+  const toggleRun = (id: string) =>
+    setOpenRuns((open) => {
+      const next = new Set(open);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  /** Leaves the last match selected, in view, and its run unfolded. */
+  const closeFind = () => {
+    const match = find.current();
+    if (match) {
+      const run = match.startContainer.parentElement?.closest("[data-run]");
+      const id = run?.getAttribute("data-run");
+      if (id) setOpenRuns((open) => new Set(open).add(id));
+      landing.current = match.cloneRange();
+      const selection = getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(landing.current);
+    }
+    onCloseFind();
   };
 
   const scrollToPrompt = () => {
@@ -244,7 +286,19 @@ export function MessageList({
 
   return (
     <div className="message-list-wrap">
-      {askedMessage && promptScrolledAway && (
+      {findAsked > 0 && (
+        <FindBar
+          label="Find in chat"
+          query={sought}
+          results={find.results}
+          asked={findAsked}
+          onQueryChange={setSought}
+          onStep={find.step}
+          onClose={closeFind}
+        />
+      )}
+      {/* Not both: they are drawn in the same place. */}
+      {askedMessage && promptScrolledAway && findAsked === 0 && (
         <PinnedPrompt
           message={askedMessage}
           commands={commands}
@@ -258,9 +312,14 @@ export function MessageList({
           ) : (
             <QuietRunGroup
               key={item.id}
+              id={item.id}
               summary={item.summary}
               rows={item.rows}
               live={item.live}
+              expanded={
+                openRuns.has(item.id) || (searching && runMentions(item.rows, query))
+              }
+              onToggle={toggleRun}
               renderRow={renderRow}
             />
           ),
@@ -292,29 +351,35 @@ export function MessageList({
  * keep the room. A live group is the run happening right now: its
  * counts tick up in place, a spinner marks it working, and the latest
  * activity shows beside the label so the app never looks stalled.
- * Expansion is per-group UI state, not message state: collapsing again
- * must not touch the transcript.
+ * Expansion is the list's UI state, not message state: collapsing again
+ * must not touch the transcript, and a search opens the runs it found
+ * something in.
  */
 function QuietRunGroup({
+  id,
   summary,
   rows,
   live,
+  expanded,
+  onToggle,
   renderRow,
 }: {
+  id: string;
   summary: RunSummary;
   rows: readonly Row[];
   live: boolean;
+  expanded: boolean;
+  onToggle: (id: string) => void;
   renderRow: (row: Row) => React.ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const current = live && !expanded ? currentActivity(rows) : undefined;
   return (
-    <div className="msg msg--quiet-group">
+    <div className="msg msg--quiet-group" data-run={id}>
       <button
         type="button"
         className="msg__group-summary"
         aria-expanded={expanded}
-        onClick={() => setExpanded((open) => !open)}
+        onClick={() => onToggle(id)}
       >
         {live ? (
           <ToolStatusIcon status="running" />

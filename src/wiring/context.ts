@@ -70,6 +70,7 @@ import { CancelTurn } from "../core/usecases/cancelTurn";
 import { CloseProject } from "../core/usecases/closeProject";
 import { DiscoverModels } from "../core/usecases/discoverModels";
 import { EditDraft } from "../core/usecases/editDraft";
+import { EditFile } from "../core/usecases/editFile";
 import { ExecutePlanInFreshSession } from "../core/usecases/executePlanInFreshSession";
 import { ExtensionPanels } from "../core/usecases/extensionPanels";
 import { GitActions } from "../core/usecases/gitActions";
@@ -169,6 +170,7 @@ export interface AppContext {
   readonly listCommands: ListCommands;
   readonly listSubagents: ListSubagents;
   readonly listProjectFiles: ListProjectFiles;
+  readonly editFile: EditFile;
   /** Installed extensions: list, enable (native consent), disable, log. */
   readonly manageExtensions: ManageExtensions;
   /** Extension sidebar panels: load the view, route interactions. */
@@ -396,6 +398,7 @@ export function createAppContext(): AppContext {
     listCommands,
     listSubagents,
     listProjectFiles,
+    editFile: new EditFile(store, projectFiles),
     manageExtensions: new ManageExtensions(store, extensionHost, notifications),
     extensionPanels: new ExtensionPanels(extensionHost),
     shells: new Shells(store, shellPort, shellHistory),

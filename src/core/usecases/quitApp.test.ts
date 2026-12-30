@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { WindowPort } from "../ports/windowPort";
 import type { TabState } from "../state/appState";
 import { Store } from "../state/store";
-import { QuitApp } from "./quitApp";
+import { QuitApp, type QuitCost } from "./quitApp";
 
 class FakeWindow implements WindowPort {
   async openOtherComputers(): Promise<void> {}
@@ -47,10 +47,10 @@ function guarded(tabs: readonly TabState[]) {
     settings: store.getState().settings,
   });
   const window = new FakeWindow();
-  const blocked: (readonly TabState[])[] = [];
+  const blocked: QuitCost[] = [];
   const quitApp = new QuitApp(store, window);
-  quitApp.guard((working) => blocked.push(working));
-  return { quitApp, window, blocked };
+  quitApp.guard((cost) => blocked.push(cost));
+  return { store, quitApp, window, blocked };
 }
 
 describe("QuitApp", () => {
@@ -74,7 +74,7 @@ describe("QuitApp", () => {
 
     expect(window.closed).toBe(0);
     expect(blocked).toHaveLength(1);
-    expect(blocked[0].map((t) => t.project.id)).toEqual(["beta", "gamma"]);
+    expect(blocked[0].working.map((t) => t.project.id)).toEqual(["beta", "gamma"]);
   });
 
   it("counts a prompt waiting behind a finished turn as work in flight", () => {
@@ -87,7 +87,21 @@ describe("QuitApp", () => {
     window.handler?.();
 
     expect(window.closed).toBe(0);
-    expect(blocked[0].map((t) => t.project.id)).toEqual(["alpha"]);
+    expect(blocked[0].working.map((t) => t.project.id)).toEqual(["alpha"]);
+  });
+
+  it("stops for a file with changes that were not saved", () => {
+    const { store, window, blocked } = guarded([tab("alpha")]);
+    store.dispatch({ type: "file/unsavedChanged", path: "README.md" });
+
+    window.handler?.();
+
+    expect(window.closed).toBe(0);
+    expect(blocked).toEqual([{ working: [], unsavedFile: "README.md" }]);
+
+    store.dispatch({ type: "file/unsavedChanged", path: undefined });
+    window.handler?.();
+    expect(window.closed).toBe(1);
   });
 
   it("does not ask again once the user has said to go", async () => {

@@ -271,6 +271,8 @@ export interface AppState {
   readonly remote: RemoteState;
   /** Something wrong with the app itself, in a sentence, until it is read. */
   readonly trouble?: string;
+  /** The open file with changes that are not on the disk yet, if any. */
+  readonly unsavedFile?: string;
 }
 
 export const defaultSettings: AppSettings = {
@@ -319,6 +321,7 @@ export type Action =
   | { type: "settings/changed"; patch: Partial<AppSettings> }
   | { type: "remote/changed"; patch: Partial<RemoteState> }
   | { type: "app/troubleChanged"; trouble: string | undefined }
+  | { type: "file/unsavedChanged"; path: string | undefined }
   | { type: "tab/opened"; project: Project }
   | { type: "tab/closed"; tabId: string }
   | { type: "worktree/preparing"; tabId: string }
@@ -558,6 +561,8 @@ export function reduce(state: AppState, action: Action): AppState {
 
     case "app/troubleChanged":
       return { ...state, trouble: action.trouble };
+    case "file/unsavedChanged":
+      return { ...state, unsavedFile: action.path };
 
     case "tab/opened": {
       // Re-activate rather than duplicate — but only among plain tabs.

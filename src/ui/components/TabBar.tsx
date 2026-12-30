@@ -11,6 +11,7 @@ import type { TabColorId } from "../../core/entities/tabColor";
 import { MAX_TAB_SHORTCUT } from "../../core/entities/tabShortcut";
 import { TAB_STATUS_LABELS, tabStatus } from "../../core/entities/tabStatus";
 import type { RemoteState, TabState } from "../../core/state/appState";
+import { IS_MAC, keysFor } from "../platform";
 import { CTRL_IS_SECONDARY_CLICK, useDragReorder } from "../useDragReorder";
 import { TabMenu } from "./TabMenu";
 import { tabDensity } from "./tabDensity";
@@ -69,9 +70,8 @@ export function TabBar({
         // A named tab still has to say where it points: the name took the
         // folder's place in the strip, so the tooltip is where that goes.
         const named = tab.project.label ? `${tab.project.label} — ${where}` : where;
-        // The only place the tab shortcuts are written down, the way the
-        // terminal's Ctrl+` lives on its own button.
-        const shortcut = index < MAX_TAB_SHORTCUT ? ` — Ctrl+${index + 1}` : "";
+        const shortcut =
+          index < MAX_TAB_SHORTCUT ? ` — ${IS_MAC ? "⌘" : "Ctrl+"}${index + 1}` : "";
         return (
           <div
             key={id}
@@ -140,7 +140,7 @@ export function TabBar({
         type="button"
         className="tab-bar__add"
         onClick={onOpenProject}
-        title="Open a project folder"
+        title={`Open a project folder (${keysFor("openFolder")})`}
       >
         +
       </button>

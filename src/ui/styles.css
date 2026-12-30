@@ -591,6 +591,17 @@ body {
 }
 
 /* ---- Messages ---- */
+/* What the find bar found, painted over the text by the browser itself:
+   see useFind.ts. */
+::highlight(found) {
+  background-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+
+::highlight(found-current) {
+  background-color: var(--warning);
+  color: #1b1b1b;
+}
+
 .message-list-wrap {
   flex: 1;
   position: relative;
@@ -1519,8 +1530,9 @@ body {
   overflow: hidden;
 }
 
-/* Top-right, clear of the prompt and of the scrollbar's match marks. */
-.terminal-search {
+/* The find bar of the chat and of the terminals. Top-right, clear of the
+   prompt and of the scrollbar's match marks. */
+.find-bar {
   position: absolute;
   top: 6px;
   right: 18px;
@@ -1535,12 +1547,12 @@ body {
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
 }
 
-.terminal-search__icon {
+.find-bar__icon {
   flex: none;
   color: var(--text-dim);
 }
 
-.terminal-search__input {
+.find-bar__input {
   width: 180px;
   padding: 3px 6px;
   background: var(--bg);
@@ -1551,7 +1563,7 @@ body {
   font-size: 12px;
 }
 
-.terminal-search__count {
+.find-bar__count {
   flex: none;
   min-width: 62px;
   text-align: right;
@@ -1560,7 +1572,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.terminal-search__count--none {
+.find-bar__count--none {
   color: var(--error);
 }
 
@@ -1654,10 +1666,10 @@ body {
   overflow: hidden;
 }
 
-/* A project markdown file, rendered in place — see MarkdownFileModal.tsx.
+/* One of the project's files, to read or to change — see FileModal.tsx.
    Sized like the plan modal it sits beside; a README reads at the same
    width a plan does. */
-.markdown-modal {
+.file-modal {
   position: relative;
   width: 780px;
   max-width: 94vw;
@@ -1672,7 +1684,7 @@ body {
   overflow: hidden;
 }
 
-.markdown-modal__header {
+.file-modal__header {
   flex: none;
   display: flex;
   align-items: baseline;
@@ -1681,12 +1693,12 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-.markdown-modal__name {
+.file-modal__name {
   font-weight: 600;
 }
 
 /* The folder is context, not the title: it yields the width first. */
-.markdown-modal__path {
+.file-modal__path {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -1696,22 +1708,90 @@ body {
   font-size: 12px;
 }
 
-.markdown-modal__body {
+.file-modal__page {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 4px 18px 18px;
 }
 
-.markdown-modal__note {
+.file-modal__empty {
   margin: 0;
   padding: 18px 0;
   color: var(--text-dim);
 }
 
-.markdown-modal__note--error {
+.file-modal__text {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 18px 18px;
+  background: var(--bg);
+  border: none;
+  outline: none;
+  resize: none;
+  color: var(--text);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  tab-size: 4;
+}
+
+.file-modal__unsaved {
+  flex: none;
+  color: var(--warning);
+  font-size: 12px;
+}
+
+.file-modal__save {
+  flex: none;
+  padding: 3px 12px;
+  background: var(--accent);
+  border: none;
+  border-radius: 6px;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.file-modal__save:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.file-modal__notice {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--warning);
+  font-size: 12px;
+}
+
+.file-modal__notice--error {
   color: var(--error);
   white-space: pre-wrap;
+}
+
+.file-modal__notice span {
+  flex: 1 1 240px;
+}
+
+.file-modal__notice button {
+  padding: 3px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.file-modal__notice button:hover {
+  border-color: var(--text-dim);
 }
 
 /* ---- Markdown ---- */
@@ -4061,7 +4141,7 @@ body {
    the whole 16px square is draggable. */
 .diff-modal__resize,
 .plan-modal__resize,
-.markdown-modal__resize {
+.file-modal__resize {
   position: absolute;
   right: 0;
   bottom: 0;
@@ -4073,7 +4153,7 @@ body {
 
 .diff-modal__resize::after,
 .plan-modal__resize::after,
-.markdown-modal__resize::after {
+.file-modal__resize::after {
   content: "";
   position: absolute;
   right: 4px;
@@ -4089,8 +4169,8 @@ body {
 .diff-modal__resize:active::after,
 .plan-modal__resize:hover::after,
 .plan-modal__resize:active::after,
-.markdown-modal__resize:hover::after,
-.markdown-modal__resize:active::after {
+.file-modal__resize:hover::after,
+.file-modal__resize:active::after {
   border-color: var(--text-dim);
 }
 
@@ -6482,4 +6562,33 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Settings → Shortcuts. */
+.shortcut-list {
+  margin: 0;
+}
+
+.shortcut-list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.shortcut-list__row dd {
+  margin: 0;
+}
+
+.shortcut-list__row kbd {
+  padding: 2px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
 }

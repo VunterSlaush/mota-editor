@@ -21,6 +21,7 @@ mod phone_alerts;
 mod phone_files;
 mod phone_folders;
 mod project_files;
+mod project_text;
 mod provider_probe;
 #[cfg(target_os = "macos")]
 mod quit_menu;
@@ -115,7 +116,8 @@ pub fn run() {
             commands::open_path,
             commands::open_path_with,
             commands::reveal_path,
-            commands::read_project_markdown,
+            project_text::read_project_text,
+            project_text::write_project_text,
             commands::save_pasted_image,
             provider_probe::probe_provider,
             boundary_suggest::suggest_boundaries,

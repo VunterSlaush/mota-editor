@@ -130,16 +130,22 @@ export function fileKind(name: string): FileKind {
   return KIND_BY_EXTENSION[name.slice(cut + 1).toLowerCase()] ?? "plain";
 }
 
+/** Where a file opens: read as a page or edited as text, both in this app,
+ *  or in whatever the system opens it with. */
+export type FilePlace = "page" | "editor" | "system";
+
 /**
- * Whether this app shows the file itself rather than handing it to the OS.
+ * Where a click on the file takes you, from its name alone (ADR-0034).
  *
- * Markdown only, and for one reason: the renderer is already here, shipped
- * for agent output, so showing a README costs nothing but a modal. Every
- * other kind still leaves — the OS knows which app opens a `.ts`, and
- * carrying an editor is the thing this app is not (ADR-0019).
+ * What you come to look at opens where it looks right: a picture and a web
+ * page in the system's own app, markdown in ours, which has the renderer
+ * for agent output anyway. The rest is text until it turns out not to be.
  */
-export function rendersInApp(name: string): boolean {
-  return fileKind(name) === "markdown";
+export function opensIn(name: string): FilePlace {
+  const kind = fileKind(name);
+  if (kind === "markdown") return "page";
+  if (kind === "image" || /\.html?$/i.test(name)) return "system";
+  return "editor";
 }
 
 /** A folder while it is still being built: children by name, order later. */
