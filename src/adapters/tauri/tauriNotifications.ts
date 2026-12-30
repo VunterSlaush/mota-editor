@@ -3,11 +3,24 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import type { NotificationPort } from "../../core/ports/notificationPort";
+import type { NotificationPort, WaitingAgent } from "../../core/ports/notificationPort";
+
+/** Enough for the few lines a notification has. */
+const LONGEST_TEXT = 240;
+
+/**
+ * An agent's command can be long and have anything in it. Windows then shows
+ * no notification at all, and reports nothing.
+ */
+export function showable(text: string): string {
+  const letters = [...text.replace(/\p{Cc}+/gu, " ")];
+  if (letters.length <= LONGEST_TEXT) return letters.join("");
+  return `${letters.slice(0, LONGEST_TEXT).join("")}…`;
+}
 
 /**
  * Interface adapter — OS notifications via the Tauri plugin. Suppressed
- * when the user is already looking at the finished tab in a focused
+ * when the user is already looking at the tab it is about in a focused
  * window; permission is requested lazily on first use.
  */
 export class TauriNotifications implements NotificationPort {
@@ -20,17 +33,23 @@ export class TauriNotifications implements NotificationPort {
     tabActive: boolean,
   ): Promise<void> {
     if (tabActive && document.hasFocus()) return; // already watching
+    await this.show(
+      `${providerName} finished — ${projectName}`,
+      "The agent completed its task. Click the tab to review.",
+    );
+  }
 
-    if (!(await this.ensurePermission())) return;
-    sendNotification({
-      title: `${providerName} finished — ${projectName}`,
-      body: "The agent completed its task. Click the tab to review.",
-    });
+  async agentWaiting(agent: WaitingAgent): Promise<void> {
+    if (agent.tabActive && document.hasFocus()) return; // already watching
+    await this.show(
+      `${agent.providerName} is waiting for you — ${agent.projectName}`,
+      agent.request,
+    );
   }
 
   async show(title: string, body: string): Promise<void> {
     if (!(await this.ensurePermission())) return;
-    sendNotification({ title, body });
+    sendNotification({ title: showable(title), body: showable(body) });
   }
 
   private async ensurePermission(): Promise<boolean> {

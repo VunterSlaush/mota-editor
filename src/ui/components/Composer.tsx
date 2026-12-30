@@ -29,6 +29,7 @@ import {
 } from "../../core/entities/fileMention";
 import type { ModelCatalog } from "../../core/entities/modelCatalog";
 import { reasoningChoices, supportedEffort } from "../../core/entities/modelCatalog";
+import type { PlanLimit } from "../../core/entities/planLimits";
 import type { ProviderId } from "../../core/entities/provider";
 import { isShellLine, shellPrefix } from "../../core/entities/shellLine";
 import type { TabState } from "../../core/state/appState";
@@ -40,6 +41,7 @@ import { FileMentionMenu } from "./FileMentionMenu";
 import { ModelPicker } from "./ModelPicker";
 import { OptionPicker, type PickerOption } from "./OptionPicker";
 import { PermissionPicker } from "./PermissionPicker";
+import { PlanGauge } from "./PlanGauge";
 
 /** The input grows with the text up to this many lines, then scrolls. */
 const MAX_INPUT_LINES = 4;
@@ -102,6 +104,8 @@ interface Props {
   cost: TabState["cost"];
   /** Fraction of the context window at which auto-compact kicks in. */
   autoCompactThreshold: number;
+  /** What is left of the subscription, once the agent has said. */
+  planLimits: readonly PlanLimit[] | undefined;
   onSend: (prompt: string, attachments: readonly string[]) => void;
   onCancel: () => void;
   onPickFiles: () => Promise<string[]>;
@@ -153,6 +157,7 @@ export function Composer({
   usage,
   cost,
   autoCompactThreshold,
+  planLimits,
   onSend,
   onCancel,
   onPickFiles,
@@ -556,6 +561,7 @@ export function Composer({
             />
           </div>
           <div className="composer-card__group">
+            <PlanGauge limits={planLimits} />
             <ContextGauge usage={usage} cost={cost} threshold={autoCompactThreshold} />
             <ModelPicker
               catalog={modelCatalog}

@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use agent_core::acp;
+use agent_core::plan_limits::parse_plan_limits;
 use agent_core::{AgentEvent, TurnRequest};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -28,6 +29,7 @@ use crate::runner;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120); // first npx run downloads the adapter
 const SET_MODE_TIMEOUT: Duration = Duration::from_secs(10);
+const QUOTA_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Why an ACP turn could not start.
 pub enum AcpStartError {
@@ -1058,6 +1060,7 @@ async fn ensure_session(
                         .unwrap_or_else(PoisonError::into_inner)
                         .insert(tab_id.to_owned(), Arc::clone(&session));
                     emit_stage(app, tab_id, "ready");
+                    ask_plan_limits(app, tab_id, &session);
                     return Ok(session);
                 }
                 Err(e) => {
@@ -1125,7 +1128,28 @@ async fn ensure_session(
         .unwrap_or_else(PoisonError::into_inner)
         .insert(tab_id.to_owned(), Arc::clone(&session));
     emit_stage(app, tab_id, "ready");
+    ask_plan_limits(app, tab_id, &session);
     Ok(session)
+}
+
+/// Ask what is left of the user's plan, without holding anything up for it.
+/// From then on the agent tells by itself, but only when a turn moved it.
+fn ask_plan_limits(app: &AppHandle, tab_id: &str, session: &Arc<AcpSession>) {
+    if !session.caps().quota {
+        return;
+    }
+    let (app, tab_id, session) = (app.clone(), tab_id.to_owned(), Arc::clone(session));
+    tauri::async_runtime::spawn(async move {
+        let id = session.request_id();
+        let asked = session.call_with_timeout(acp::quota_status_request(id), id, QUOTA_TIMEOUT);
+        // Not worth a word: the first turn brings the same news.
+        let Ok(snapshot) = asked.await else { return };
+        let limits = parse_plan_limits(&snapshot);
+        // This agent may not have found out what another one already knows.
+        if !limits.is_empty() {
+            runner::emit(&app, &tab_id, &AgentEvent::PlanLimitsUpdated { limits });
+        }
+    });
 }
 
 /// Throw away a session built for a conversation the user has since

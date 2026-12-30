@@ -2,6 +2,7 @@ import type { AgentMode, PermissionPolicy } from "../entities/agentSettings";
 import type { Cost } from "../entities/cost";
 import type { McpServerSpec } from "../entities/mcpServer";
 import type { Question, ToolCallContent, ToolLocation } from "../entities/message";
+import type { PlanLimit } from "../entities/planLimits";
 import type { ProviderId } from "../entities/provider";
 import type { SubagentPatch } from "../entities/subagentRun";
 import type { SubtaskScope } from "../entities/subtask";
@@ -39,6 +40,8 @@ export type AgentTurnEvent =
   /** `cost` is the session's running total, and is absent whenever the
    *  agent did not mention it — never a claim that it cost nothing. */
   | { kind: "usage"; used: number; size: number; cost?: Cost }
+  /** What is left of the user's plan. Not about the tab it came through. */
+  | { kind: "planLimits"; limits: readonly PlanLimit[] }
   /** The agent named the point just before the running turn's prompt as
    *  one to come back to, or took such a name back. */
   | { kind: "cursor"; cursorId: string; rewindable: boolean }

@@ -1,12 +1,15 @@
-import { Files, NotePencil, PencilSimple } from "@phosphor-icons/react";
+import { Files, MagnifyingGlass, NotePencil, PencilSimple } from "@phosphor-icons/react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { CLEAR_COMMAND } from "../../src/core/entities/command";
 import type {
   RemoteChat,
   RemoteQueuedPrompt,
   RemoteTab,
 } from "../../src/core/entities/remote";
+import { matchOffsets } from "../../src/core/entities/textSearch";
 import { DisplayGuard } from "../../src/ui/components/DisplayGuard";
+import { useFind } from "../../src/ui/useFind";
 import { Composer } from "./Composer";
 import { Confirm } from "./Confirm";
 import { chatItems, documentsIn } from "./chatItems";
@@ -18,6 +21,7 @@ import { LinkLine } from "./LinkLine";
 import type { Library } from "./library";
 import { MessageView, Steps } from "./MessageView";
 import type { LinkState, SentCommand } from "./phoneState";
+import { SearchBar } from "./SearchBar";
 import { Suggester } from "./suggester";
 import { tapClosesKeyboard } from "./tapClosesKeyboard";
 import { useStickyEnd } from "./useStickyEnd";
@@ -107,7 +111,11 @@ function Chat(props: ChatProps) {
   const isStopping = sent.some(
     ({ command, refused }) => command.type === "stop" && !refused,
   );
-  const lines = useStickyEnd([chat, sent]);
+  // Null while the chat is not searched.
+  const [query, setQuery] = useState<string | null>(null);
+  const isSearched = query !== null;
+  const lines = useStickyEnd({ changes: [chat, sent], isSearched });
+  const find = useFind(lines.listProps.ref, query ?? "");
   const suggester = useSuggester(props);
   const [isStartingOver, setIsStartingOver] = useState(false);
   // Not while the agent works: the computer would do it when that is done.
@@ -125,44 +133,81 @@ function Chat(props: ChatProps) {
     const taken = await library?.takeBack(tab.id, index, prompt);
     if (taken) drafts.takeBack(chatKey, taken);
   };
+  const isNowhere = Boolean(query?.trim()) && find.results.total === 0;
   return (
-    <main>
-      <header data-color={tab.color}>
-        <button type="button" className="back" aria-label="Back to tabs" onClick={onBack}>
-          ‹
-        </button>
-        <div className="who">
-          <strong>{tab.label}</strong>
-          <LinkLine link={link} isNamed={props.isOneOfMany} />
-        </div>
-        {tab.busy && (
+    <main className={isSearched ? "searched" : ""}>
+      {isSearched ? (
+        <SearchBar
+          query={query}
+          find={find}
+          onQueryChange={setQuery}
+          onClose={() => setQuery(null)}
+        />
+      ) : (
+        <header data-color={tab.color}>
           <button
             type="button"
-            className="danger"
-            disabled={isStopping}
-            onClick={() => ask({ type: "stop", tabId: tab.id })}
+            className="back"
+            aria-label="Back to tabs"
+            onClick={onBack}
           >
-            Stop
+            ‹
           </button>
-        )}
-        {canStartOver && (
-          <button
-            type="button"
-            className="round"
-            aria-label="New chat"
-            aria-expanded={isStartingOver}
-            onClick={() => setIsStartingOver(!isStartingOver)}
-          >
-            <NotePencil size={20} />
-          </button>
-        )}
-        {onOpenFile && (
-          <button type="button" className="round" aria-label="Files" onClick={onFindFile}>
-            <Files size={20} />
-          </button>
-        )}
-      </header>
-      {canStartOver && isStartingOver && (
+          <div className="who">
+            <strong>{tab.label}</strong>
+            <LinkLine link={link} isNamed={props.isOneOfMany} />
+          </div>
+          {tab.busy && (
+            <button
+              type="button"
+              className="danger"
+              disabled={isStopping}
+              onClick={() => ask({ type: "stop", tabId: tab.id })}
+            >
+              Stop
+            </button>
+          )}
+          {canStartOver && (
+            <button
+              type="button"
+              className="round"
+              aria-label="New chat"
+              aria-expanded={isStartingOver}
+              onClick={() => setIsStartingOver(!isStartingOver)}
+            >
+              <NotePencil size={20} />
+            </button>
+          )}
+          {Boolean(chat?.messages.length) && (
+            <button
+              type="button"
+              className="round"
+              aria-label="Find in this chat"
+              // At once, while iOS still brings up the keyboard for the tap.
+              onClick={() => flushSync(() => setQuery(""))}
+            >
+              <MagnifyingGlass size={20} />
+            </button>
+          )}
+          {onOpenFile && (
+            <button
+              type="button"
+              className="round"
+              aria-label="Files"
+              onClick={onFindFile}
+            >
+              <Files size={20} />
+            </button>
+          )}
+        </header>
+      )}
+      {isNowhere && chat && chat.first > 0 && (
+        <p className="note note--aside">
+          Not in the newest {chat.messages.length} messages. The earlier ones are on your
+          computer.
+        </p>
+      )}
+      {canStartOver && isStartingOver && !isSearched && (
         <Confirm
           question="Start a new chat? This one stays in History on your computer."
           yes="New chat"
@@ -180,6 +225,7 @@ function Chat(props: ChatProps) {
           chat={chat}
           sent={sent}
           ask={ask}
+          query={query ?? ""}
           onOpenFile={onOpenFile}
           onFindFile={onFindFile}
         />
@@ -232,14 +278,14 @@ function useSuggester({ tab, library, listsCommands }: Props): Suggester | null 
   }, [tab.id, library, listsCommands]);
 }
 
-function Messages({
-  tab,
-  chat,
-  sent,
-  ask,
-  onOpenFile,
-  onFindFile,
-}: Pick<ChatProps, "tab" | "chat" | "sent" | "ask" | "onOpenFile" | "onFindFile">) {
+interface MessagesProps
+  extends Pick<ChatProps, "tab" | "chat" | "sent" | "ask" | "onOpenFile" | "onFindFile"> {
+  /** What is searched for in them. "" for nothing. */
+  readonly query: string;
+}
+
+function Messages(props: MessagesProps) {
+  const { tab, chat, sent, ask, query, onOpenFile, onFindFile } = props;
   if (!chat) return <p className="note">Loading…</p>;
   if (chat.messages.length === 0) return <p className="note">Nothing said here yet.</p>;
   const answering = new Set(
@@ -253,7 +299,14 @@ function Messages({
       {chatItems(chat.messages).map((item) =>
         item.kind === "steps" ? (
           <DisplayGuard key={item.id} what="This" subject={item.steps.at(-1)}>
-            <Steps steps={item.steps} onOpenFile={onOpenFile} onAllFiles={onFindFile} />
+            <Steps
+              steps={item.steps}
+              isFound={item.steps.some(
+                ({ text }) => matchOffsets(text, query).length > 0,
+              )}
+              onOpenFile={onOpenFile}
+              onAllFiles={onFindFile}
+            />
           </DisplayGuard>
         ) : (
           <DisplayGuard key={item.message.id} what="This message" subject={item.message}>

@@ -7,18 +7,22 @@ import {
 import { totalBilledTokens } from "../../core/entities/billing";
 import type { InsightsRange, InsightsReport } from "../../core/entities/insights";
 import { formatUsd } from "../../core/entities/modelPricing";
+import { limitsInForce } from "../../core/entities/planLimits";
 import { tabLabel } from "../../core/entities/project";
+import { PROVIDERS } from "../../core/entities/provider";
 import { formatTokens } from "../../core/entities/tokens";
-import type { AppSettings, TabState } from "../../core/state/appState";
+import type { AppSettings, PlanLimits, TabState } from "../../core/state/appState";
 import { BarList, StatTile } from "./InsightsCharts";
 import { listPrice } from "./InsightsTokens";
 import { OptionPicker } from "./OptionPicker";
+import { PlanLimitRow } from "./PlanLimitRow";
 
 interface Props {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
   /** The open tabs, for the live per-session usage readout. */
   tabs: readonly TabState[];
+  planLimits: PlanLimits;
   /** The same report the Insights section builds — read here only for
    *  its totals. */
   loadInsights: (range: InsightsRange) => Promise<InsightsReport>;
@@ -150,13 +154,43 @@ function TotalUsage({
   );
 }
 
+/** UI — how much is left of each subscription, in the agents' own words. */
+function YourPlans({ planLimits }: { planLimits: PlanLimits }) {
+  const now = Date.now();
+  const known = PROVIDERS.flatMap(({ id, displayName }) => {
+    const limits = limitsInForce(planLimits[id], now);
+    return limits.length > 0 ? [{ id, displayName, limits }] : [];
+  });
+  return (
+    <>
+      <h3 className="settings-section__subtitle">Left of your plan</h3>
+      {known.map(({ id, displayName, limits }) => (
+        <section className="plan-limits" key={id} aria-label={displayName}>
+          <h4 className="plan-limits__provider">{displayName}</h4>
+          {limits.map((limit) => (
+            <PlanLimitRow key={limit.label} limit={limit} now={now} />
+          ))}
+        </section>
+      ))}
+      {known.length === 0 && (
+        <p className="settings-section__hint">
+          Nothing yet. An agent says it as its chat starts, if you use it with a
+          subscription and its adapter is recent enough.
+        </p>
+      )}
+    </>
+  );
+}
+
 /**
- * UI — what the agents have consumed in total and per open session, and
+ * UI — what is left of the user's plans, what the agents have consumed in
+ * total and per open session, and
  * the knob for how full a session's context may get before it
  * auto-compacts. The window SIZE belongs to each model and cannot be
  * changed here; the ceiling can.
  */
-export function SettingsUsage({ settings, onChange, tabs, loadInsights }: Props) {
+export function SettingsUsage(props: Props) {
+  const { settings, onChange, tabs, planLimits, loadInsights } = props;
   const percent = Math.round(settings.autoCompactThreshold * 100);
 
   return (
@@ -167,6 +201,8 @@ export function SettingsUsage({ settings, onChange, tabs, loadInsights }: Props)
         the agent to compact the conversation. Each session's context window is set by its
         model and cannot be changed here.
       </p>
+
+      <YourPlans planLimits={planLimits} />
 
       <TotalUsage loadInsights={loadInsights} />
 

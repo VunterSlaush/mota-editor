@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import { permissionOptionHint } from "../../src/core/entities/approval";
 import { checkLink, needsThisComputer } from "../../src/core/entities/linkCheck";
 import type { ToolCallContent } from "../../src/core/entities/message";
@@ -73,16 +73,27 @@ interface StepsProps {
   readonly steps: readonly RemoteMessage[];
   readonly onOpenFile: ((path: string) => void) | null;
   readonly onAllFiles: () => void;
+  /** What is searched for is in one of them. */
+  readonly isFound: boolean;
 }
 
 /** What the agent did, in one line until it is opened, and what it made. */
-export const Steps = memo(function Steps({ steps, onOpenFile, onAllFiles }: StepsProps) {
+export const Steps = memo(function Steps(props: StepsProps) {
+  const { steps, onOpenFile, onAllFiles, isFound } = props;
+  const [isOpen, setIsOpen] = useState(false);
   const last = steps[steps.length - 1];
   const documents = onOpenFile ? documentsIn(steps) : [];
   const unshown = documents.length - DOCUMENTS_SHOWN;
   return (
     <>
-      <details className="steps">
+      <details
+        className="steps"
+        open={isOpen || isFound}
+        onToggle={({ currentTarget }) => {
+          // What a search opened, it closes again.
+          if (!isFound) setIsOpen(currentTarget.open);
+        }}
+      >
         <summary>
           {steps.length === 1 ? "1 step" : `${steps.length} steps`}
           <span>{last.role === "thought" ? "Thinking" : last.text}</span>

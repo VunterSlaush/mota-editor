@@ -26,7 +26,7 @@ import type { BoundaryPreset } from "../../core/entities/subtask";
 import type { ProvisionEntry } from "../../core/entities/worktree";
 import type { McpProbe } from "../../core/ports/mcpProbe";
 import type { ProviderStatus } from "../../core/ports/providerProbe";
-import type { AppSettings, TabState } from "../../core/state/appState";
+import type { AppSettings, PlanLimits, TabState } from "../../core/state/appState";
 import type { SuggestedPresets } from "../../core/usecases/subtasks";
 import { APP_VERSION } from "../version";
 import { SettingsCommandSequences } from "./SettingsCommandSequences";
@@ -76,6 +76,8 @@ interface Props {
   signInProvider: (provider: ProviderId) => Promise<void>;
   /** Historical usage report for the Insights section. */
   loadInsights: (range: InsightsRange) => Promise<InsightsReport>;
+  /** For the usage section. */
+  planLimits: PlanLimits;
   /** The open tabs — the Usage section reads their live context usage. */
   tabs: readonly TabState[];
   /** The tab the Tools section scopes servers for; null with none open. */
@@ -143,6 +145,7 @@ export function SettingsModal({
   probeProvider,
   signInProvider,
   loadInsights,
+  planLimits,
   tabs,
   activeTab,
   mcpProbe,
@@ -282,6 +285,7 @@ export function SettingsModal({
               settings={settings}
               onChange={onChange}
               tabs={tabs}
+              planLimits={planLimits}
               loadInsights={loadInsights}
             />
           )}

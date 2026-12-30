@@ -62,6 +62,13 @@ describe("the phone", () => {
     expect(follow(on, listed()).alertChannel).toBe("");
   });
 
+  it("knows what is left of the plan, or that nobody says", () => {
+    expect(after(listed("t1")).planLimits).toEqual({});
+    const claude = [{ label: "5-hour limit", usedPercent: 38, isGeneral: true }];
+    const now = after(heard({ type: "tabs", tabs: [], planLimits: { claude } }));
+    expect(now.planLimits).toEqual({ claude });
+  });
+
   it("goes back to the list when the tab is closed on the computer", () => {
     const now = after(listed("t1", "t2"), opened("t1"), chatOf("t1", "a"), listed("t2"));
     expect(now).toMatchObject({ openTabId: null, chat: null });

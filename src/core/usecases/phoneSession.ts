@@ -1,6 +1,6 @@
 import type { ChatMessage } from "../entities/message";
 import { type ComputerMessage, PHONE_REQUESTS } from "../entities/remote";
-import { type AppState, type QueuedPrompt, tabById } from "../state/appState";
+import { type QueuedPrompt, tabById } from "../state/appState";
 import type { Store } from "../state/store";
 import { chatChanges, remoteQueue, remoteTabs } from "./remoteView";
 
@@ -28,9 +28,9 @@ export class PhoneSession {
   private readonly answers: ComputerMessage[] = [];
   private readonly stopListening: () => void;
   private watching: string | null = null;
-  private tabsSeen: AppState["tabs"] | null = null;
-  private alertsSeen = "";
-  private tabsSent = "";
+  /** The parts of the state that the list of tabs was last made of. */
+  private listSeen: readonly unknown[] = [];
+  private listSent = "";
   private chat: HeldChat | null = null;
   private sending = false;
   private closed = false;
@@ -52,8 +52,8 @@ export class PhoneSession {
   watch(tabId: string | null): void {
     this.watching = tabId;
     this.chat = null;
-    this.tabsSeen = null;
-    this.tabsSent = "";
+    this.listSeen = [];
+    this.listSent = "";
     this.catchUp();
   }
 
@@ -92,21 +92,22 @@ export class PhoneSession {
   }
 
   private nextTabs(): ComputerMessage | null {
-    const { tabs, settings } = this.store.getState();
+    const { tabs, settings, planLimits } = this.store.getState();
     const { alertChannel } = settings;
-    if (tabs === this.tabsSeen && alertChannel === this.alertsSeen) return null;
-    this.tabsSeen = tabs;
-    this.alertsSeen = alertChannel;
-    const listed = remoteTabs(tabs);
-    const asText = JSON.stringify([listed, alertChannel]);
-    if (asText === this.tabsSent) return null;
-    this.tabsSent = asText;
-    return {
+    const seen = [tabs, alertChannel, planLimits];
+    if (seen.every((part, index) => part === this.listSeen[index])) return null;
+    this.listSeen = seen;
+    const list: ComputerMessage = {
       type: "tabs",
-      tabs: listed,
+      tabs: remoteTabs(tabs),
       accepts: PHONE_REQUESTS,
       ...(alertChannel ? { alerts: alertChannel } : {}),
+      planLimits,
     };
+    const asText = JSON.stringify(list);
+    if (asText === this.listSent) return null;
+    this.listSent = asText;
+    return list;
   }
 
   private nextChat(): ComputerMessage | null {

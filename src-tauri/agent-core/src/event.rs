@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+use crate::plan_limits::PlanLimit;
+
 /// Domain event emitted while an agent works on one turn.
 ///
 /// Serialized shape is the wire contract with the frontend adapter
@@ -25,6 +27,10 @@ pub enum AgentEvent {
     /// Claude sends it only on a turn's last update, so an absent cost
     /// means "not said this time", never "zero".
     UsageUpdated { used: u64, size: u64, cost: Option<Cost> },
+    /// What is left of the user's plan (ACP `quota/status_update`). It holds
+    /// for the account, so for every tab of the provider. Empty when the
+    /// agent knows of no limits, such as after signing in as someone else.
+    PlanLimitsUpdated { limits: Vec<PlanLimit> },
     /// The agent named a point in the conversation (ACP `cursor_update`).
     /// `rewindable` is true only for a point just before a user message
     /// that `session/rewind` currently accepts; false takes that back.

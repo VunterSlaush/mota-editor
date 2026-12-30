@@ -17,6 +17,7 @@ pub mod extension;
 pub mod history;
 pub mod mcp;
 pub mod model_catalog;
+pub mod plan_limits;
 pub mod provider;
 pub mod providers;
 pub mod scope;

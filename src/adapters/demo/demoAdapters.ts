@@ -5,6 +5,7 @@ import type { ExtensionDescriptor } from "../../core/entities/extension";
 import type { SessionStats, TurnStat } from "../../core/entities/insights";
 import type { StdioServerSpec } from "../../core/entities/mcpServer";
 import type { PairedPhone } from "../../core/entities/pairedPhone";
+import type { PlanLimit } from "../../core/entities/planLimits";
 import type { ProviderId } from "../../core/entities/provider";
 import type { RemoteFolder } from "../../core/entities/remote";
 import type { SubagentInfo } from "../../core/entities/subagent";
@@ -134,6 +135,7 @@ export class DemoAgentGateway implements AgentGateway {
       emit({ kind: "cursor", cursorId: `demo-${this.turnSeq++}`, rewindable: true });
     }
     emit({ kind: "usage", used: 32_000, size: 200_000 });
+    this.sessionEvent(request.tabId, { kind: "planLimits", limits: demoPlanLimits() });
 
     // "fail" simulates a transient provider outage, so the error state
     // (and the red tab dot) can be seen in the browser preview without
@@ -947,6 +949,7 @@ export class DemoBillingStore implements BillingStore {
 
 export class DemoNotifications implements NotificationPort {
   async turnCompleted(): Promise<void> {}
+  async agentWaiting(): Promise<void> {}
   async show(): Promise<void> {}
 }
 
@@ -1425,4 +1428,19 @@ export class DemoRemote implements RemotePort {
   }
 
   async createFolder(): Promise<void> {}
+}
+
+function demoPlanLimits(): readonly PlanLimit[] {
+  const inHours = (hours: number) =>
+    new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+  return [
+    {
+      label: "5-hour limit",
+      usedPercent: 38,
+      resetsAt: inHours(3),
+      isGeneral: true,
+    },
+    { label: "Weekly limit", usedPercent: 19, resetsAt: inHours(70), isGeneral: true },
+    { label: "Opus weekly", usedPercent: 81, resetsAt: inHours(70), isGeneral: false },
+  ];
 }

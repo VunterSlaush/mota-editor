@@ -248,6 +248,22 @@ function fillWithTabs(store: Store): void {
     store.dispatch({ type: "tab/opened", project });
   }
   store.dispatch({ type: "tab/colorChanged", tabId: "shop", color: "teal" });
+  const inHours = (hours: number) =>
+    new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+  store.dispatch({
+    type: "planLimits/reported",
+    provider: "claude",
+    limits: [
+      {
+        label: "5-hour limit",
+        usedPercent: 38,
+        resetsAt: inHours(3),
+        isGeneral: true,
+      },
+      { label: "Weekly limit", usedPercent: 19, resetsAt: inHours(70), isGeneral: true },
+      { label: "Opus weekly", usedPercent: 81, resetsAt: inHours(70), isGeneral: false },
+    ],
+  });
   const say = (tabId: string, message: ReturnType<typeof userMessage>) =>
     store.dispatch({ type: "chat/messageAppended", tabId, message });
 

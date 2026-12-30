@@ -12,6 +12,7 @@ blockReloadShortcuts();
 
 const context = createAppContext();
 context.phoneAlerts.watch();
+context.waitingAlerts.watch();
 // After the workspace, which holds the setting that says whether to.
 void context.restoreWorkspace.execute().then(() => context.remoteControl.resume());
 

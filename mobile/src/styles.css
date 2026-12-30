@@ -386,6 +386,90 @@ header {
   border-top: 1px solid var(--border);
 }
 
+/* What is left of the plan, above the tabs that use it. */
+.plan-left {
+  padding: 0 16px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.plan-left summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  list-style: none;
+}
+
+.plan-left summary::-webkit-details-marker {
+  display: none;
+}
+
+.plan-left summary::before {
+  content: "›";
+  color: var(--text-dim);
+  font-size: 18px;
+}
+
+.plan-left[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.plan-left summary span {
+  flex: 1;
+  color: var(--text-dim);
+}
+
+.plan-left strong {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-left--low strong {
+  color: var(--warning);
+}
+
+.plan-left--critical strong {
+  color: var(--error);
+}
+
+.plan-limit {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 10px;
+  padding-bottom: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-limit__bar {
+  grid-column: 1 / -1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.plan-limit__fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--success);
+}
+
+.plan-limit--low .plan-limit__fill {
+  background: var(--warning);
+}
+
+.plan-limit--critical .plan-limit__fill {
+  background: var(--error);
+}
+
+.plan-limit__resets {
+  grid-column: 1 / -1;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
 .menu {
   display: grid;
 }
@@ -627,6 +711,61 @@ header {
 
 .lines > .note {
   text-align: center;
+}
+
+.note--aside {
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* ---- Searching a chat ---- */
+/* Painted over the text by the browser itself: see useFind.ts. */
+::highlight(found) {
+  background-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+
+::highlight(found-current) {
+  background-color: var(--warning);
+  color: #1b1b1b;
+}
+
+.search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+}
+
+.search small {
+  flex: none;
+  margin-left: 10px;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.search__done {
+  flex: none;
+  padding: 0 4px 0 8px;
+  color: var(--accent);
+}
+
+/* The keyboard leaves room for one of the two. */
+.searched .composer {
+  display: none;
 }
 
 .working {

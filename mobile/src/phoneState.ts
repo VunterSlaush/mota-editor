@@ -6,6 +6,7 @@ import {
   type RemoteChat,
   type RemoteTab,
 } from "../../src/core/entities/remote";
+import type { PlanLimits } from "../../src/core/state/appState";
 
 /**
  * What a screen shows of one computer, and how it changes. No React and no Tauri, so
@@ -40,6 +41,8 @@ export interface PhoneState {
   readonly accepts: readonly PhoneRequest[];
   /** Where it sends alerts to, "" for nowhere (ADR-0032). */
   readonly alertChannel: string;
+  /** What is left of the subscriptions it uses, as far as it says. */
+  readonly planLimits: PlanLimits;
   readonly openTabId: string | null;
   readonly chat: RemoteChat | null;
   readonly sent: readonly SentCommand[];
@@ -59,6 +62,7 @@ export const newPhoneState = (computer: string): PhoneState => ({
   tabs: null,
   accepts: [],
   alertChannel: "",
+  planLimits: {},
   openTabId: null,
   chat: null,
   sent: [],
@@ -94,7 +98,12 @@ function withHeard(now: PhoneState, message: ComputerMessage): PhoneState {
   switch (message.type) {
     case "tabs":
       return withTabs(
-        { ...now, accepts: message.accepts ?? [], alertChannel: message.alerts ?? "" },
+        {
+          ...now,
+          accepts: message.accepts ?? [],
+          alertChannel: message.alerts ?? "",
+          planLimits: message.planLimits ?? {},
+        },
         message.tabs,
       );
     case "chat":

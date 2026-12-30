@@ -34,6 +34,7 @@ import {
 import type { ModelCatalog } from "../entities/modelCatalog";
 import type { PairedPhone } from "../entities/pairedPhone";
 import type { PlanEntry } from "../entities/plan";
+import type { PlanLimit } from "../entities/planLimits";
 import type { Project, ProjectDefaults } from "../entities/project";
 import { normalizedTabLabel } from "../entities/project";
 import type { ProviderId } from "../entities/provider";
@@ -250,6 +251,8 @@ export interface RemotePhone extends PairedPhone {
   readonly looksAt?: string | null;
 }
 
+export type PlanLimits = Readonly<Partial<Record<ProviderId, readonly PlanLimit[]>>>;
+
 /** Where remote control stands, which the setting alone cannot say. */
 export interface RemoteState {
   readonly status: "off" | "starting" | "on";
@@ -269,6 +272,9 @@ export interface AppState {
   /** Installed extensions, as the host last described them. */
   readonly extensions: readonly ExtensionDescriptor[];
   readonly remote: RemoteState;
+  /** What is left of each subscription, once an agent has said. They hold for
+   *  the account, so for all the tabs of a provider. */
+  readonly planLimits: PlanLimits;
   /** Something wrong with the app itself, in a sentence, until it is read. */
   readonly trouble?: string;
   /** The open file with changes that are not on the disk yet, if any. */
@@ -303,6 +309,7 @@ export const initialState: AppState = {
   settings: defaultSettings,
   extensions: [],
   remote: { status: "off", phones: [], asking: [] },
+  planLimits: {},
 };
 
 export type Action =
@@ -320,6 +327,11 @@ export type Action =
     }
   | { type: "settings/changed"; patch: Partial<AppSettings> }
   | { type: "remote/changed"; patch: Partial<RemoteState> }
+  | {
+      type: "planLimits/reported";
+      provider: ProviderId;
+      limits: readonly PlanLimit[];
+    }
   | { type: "app/troubleChanged"; trouble: string | undefined }
   | { type: "file/unsavedChanged"; path: string | undefined }
   | { type: "tab/opened"; project: Project }
@@ -558,6 +570,12 @@ export function reduce(state: AppState, action: Action): AppState {
 
     case "remote/changed":
       return { ...state, remote: { ...state.remote, ...action.patch } };
+
+    case "planLimits/reported":
+      return {
+        ...state,
+        planLimits: { ...state.planLimits, [action.provider]: action.limits },
+      };
 
     case "app/troubleChanged":
       return { ...state, trouble: action.trouble };
@@ -1414,6 +1432,11 @@ export function activeTab(state: AppState): TabState | null {
 
 export function tabById(state: AppState, tabId: string): TabState | null {
   return state.tabs.find((t) => t.project.id === tabId) ?? null;
+}
+
+/** Whether a phone shows the tab, open or in its list of them. */
+export function isOnAPhone({ remote }: AppState, tabId: string): boolean {
+  return remote.phones.some(({ looksAt }) => looksAt === tabId || looksAt === null);
 }
 
 /** The open subtask tabs working this folder, in tab order. */

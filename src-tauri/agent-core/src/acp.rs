@@ -14,6 +14,7 @@ use crate::event::{
     AgentEvent, AvailableCommand, Cost, PermissionOptionInfo, PlanEntry, QuestionInfo,
     QuestionOptionInfo, ToolContent, ToolLocation,
 };
+use crate::plan_limits::parse_plan_limits;
 use crate::provider::truncate;
 use crate::turn::{mode_preamble, Mode, Permission, TurnRequest};
 
@@ -317,6 +318,8 @@ pub struct AgentCaps {
     /// The agent can reach MCP servers over HTTP. Every agent takes
     /// stdio ones; this is the one that has to be asked about.
     pub mcp_http: bool,
+    /// The agent can say what is left of the user's plan (`quota/status`).
+    pub quota: bool,
     pub agent_name: Option<String>,
     pub auth_method_count: usize,
 }
@@ -353,6 +356,7 @@ pub fn parse_initialize_result(result: &Value) -> Result<AgentCaps, String> {
             .pointer("/mcpCapabilities/http")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        quota: caps.get("quota").is_some_and(|quota| !quota.is_null()),
         agent_name: result
             .pointer("/agentInfo/name")
             .and_then(Value::as_str)
@@ -547,6 +551,11 @@ fn name_value_pairs(map: &BTreeMap<String, String>) -> Vec<Value> {
     map.iter()
         .map(|(name, value)| json!({ "name": name, "value": value }))
         .collect()
+}
+
+/// Ask what is left of the user's plan. Not about any one session.
+pub fn quota_status_request(id: i64) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "quota/status", "params": {} })
 }
 
 /// List the agent's own saved sessions for this project.
@@ -1038,6 +1047,12 @@ pub fn parse_incoming(line: &str) -> Option<Incoming> {
                 None => Incoming::Ignored,
             },
         ),
+        (Some("quota/status_update"), None) => Some(Incoming::Updates {
+            session_id: None,
+            events: vec![AgentEvent::PlanLimitsUpdated {
+                limits: value.get("params").map(parse_plan_limits).unwrap_or_default(),
+            }],
+        }),
         (Some("$/cancel_request"), None) => Some(
             match value.pointer("/params/requestId").and_then(Value::as_i64) {
                 Some(id) => Incoming::RequestCancelled { id },
@@ -2073,12 +2088,13 @@ mod tests {
 
     #[test]
     fn initialize_result_parses_capabilities_and_rejects_newer_protocols() {
-        // Shape captured from claude-agent-acp 0.64.2.
+        // Shape captured from claude-agent-acp 0.64.2, `quota` from 0.120.1.
         let ok = parse_initialize_result(&json!({
             "protocolVersion": 1,
             "agentCapabilities": {
                 "promptCapabilities": { "image": true, "embeddedContext": true },
                 "loadSession": true,
+                "quota": {},
                 "sessionCapabilities": { "list": {}, "resume": {} }
             },
             "agentInfo": { "name": "claude-agent-acp", "version": "0.64.2" },
@@ -2090,6 +2106,7 @@ mod tests {
         assert!(ok.session_resume);
         assert!(ok.prompt_image);
         assert!(ok.prompt_embedded_context);
+        assert!(ok.quota);
         assert_eq!(ok.agent_name.as_deref(), Some("claude-agent-acp"));
         assert_eq!(ok.auth_method_count, 0);
 
@@ -2098,6 +2115,7 @@ mod tests {
         assert!(!bare.load_session);
         assert!(!bare.session_list);
         assert!(!bare.session_resume);
+        assert!(!bare.quota);
 
         // A newer protocol than ours means the two sides would talk past
         // each other — refuse instead of limping.
@@ -2715,6 +2733,29 @@ mod tests {
                 cost: None,
             }]))
         );
+    }
+
+    #[test]
+    fn the_state_of_the_plan_reaches_the_app() {
+        let line = r#"{"jsonrpc":"2.0","method":"quota/status_update","params":{"pools":[
+            {"poolId":"plan","meters":[{"meterId":"five_hour","label":"5-hour limit","usedPercent":40}]}]}}"#
+            .replace('\n', "");
+        assert_eq!(
+            parse_incoming(&line),
+            Some(Incoming::Updates {
+                session_id: None,
+                events: vec![AgentEvent::PlanLimitsUpdated {
+                    limits: vec![crate::plan_limits::PlanLimit {
+                        label: "5-hour limit".to_owned(),
+                        used_percent: 40.0,
+                        resets_at: None,
+                        is_general: true,
+                    }],
+                }],
+            })
+        );
+        let ask = quota_status_request(7);
+        assert_eq!((&ask["method"], &ask["id"]), (&json!("quota/status"), &json!(7)));
     }
 
     #[test]

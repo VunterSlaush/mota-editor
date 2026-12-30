@@ -71,6 +71,15 @@ describe("SessionStatus", () => {
     expect(store.getState().tabs[0].project.providerSessions.claude).toBe("agent-9");
   });
 
+  it("keeps what is left of the plan for all the tabs of its provider", () => {
+    const { store, gateway } = setup();
+    const limits = [{ label: "5-hour limit", usedPercent: 38, isGeneral: true }];
+
+    gateway.emit("t1", { kind: "planLimits", limits });
+
+    expect(store.getState().planLimits).toEqual({ claude: limits });
+  });
+
   it("folds warm-up stages and notices into the tab", () => {
     const { store, gateway } = setup();
 

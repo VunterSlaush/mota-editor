@@ -1964,6 +1964,7 @@ body {
 
 /* ---- Context gauge ---- */
 .context-gauge {
+  flex: none;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -2054,6 +2055,75 @@ body {
   margin: 8px 0 0;
   font-size: 11px;
   color: var(--text-dim);
+}
+
+/* How much of the subscription is left: in the composer, in its panel, and
+   in Settings. */
+.plan-gauge {
+  padding: 2px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.plan-gauge--low {
+  color: var(--warning);
+}
+
+.plan-gauge--critical {
+  color: var(--error);
+}
+
+.plan-limit {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  padding: 8px 0 2px;
+  font-size: 12px;
+}
+
+.plan-limit__left {
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-limit__bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.plan-limit__fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--success);
+}
+
+.plan-limit--low .plan-limit__fill {
+  background: var(--warning);
+}
+
+.plan-limit--critical .plan-limit__fill {
+  background: var(--error);
+}
+
+.plan-limit__resets {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.plan-limits {
+  max-width: 420px;
+  margin-bottom: 14px;
+}
+
+.plan-limits__provider {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 /* ---- Activity bar (far left, VS-style) ---- */
@@ -5304,7 +5374,7 @@ body {
    one, and the tooltip still says the value in words. The label is
    hidden only when an icon precedes it, so a picker showing a value no
    option matches never collapses to an empty button. */
-@container (max-width: 540px) {
+@container (max-width: 610px) {
   .composer-card__toolbar .picker__label:not(:first-child) {
     display: none;
   }
@@ -5358,6 +5428,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0; /* its label is cut short before anything overlaps */
   max-width: 190px;
   border: none;
   background: transparent;
@@ -5367,6 +5438,10 @@ body {
   cursor: pointer;
   padding: 5px 8px;
   border-radius: 8px;
+}
+
+.picker__trigger svg {
+  flex: none;
 }
 
 .picker__trigger:hover:not(:disabled),

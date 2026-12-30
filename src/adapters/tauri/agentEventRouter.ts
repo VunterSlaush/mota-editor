@@ -14,6 +14,7 @@ const OUTLIVES_TURNS: Kinds = new Set([
   "linkCompleted",
   "linkWithdrawn",
   "rewound",
+  "planLimits",
 ] as const);
 
 /**

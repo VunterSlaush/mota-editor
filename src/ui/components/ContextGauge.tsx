@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { type Cost, formatCost } from "../../core/entities/cost";
 import { formatTokens } from "../../core/entities/tokens";
 import type { TabState } from "../../core/state/appState";
+import { useDismiss } from "../useDismiss";
 
 const RADIUS = 7;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
@@ -29,24 +30,8 @@ interface Props {
 export function ContextGauge({ usage, cost, threshold }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-
-  // A click anywhere else, or Escape, closes the panel — the same
-  // vocabulary as the composer's pickers.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(rootRef, open ? close : null);
 
   if (!usage || usage.size === 0 || usage.provisional) return null;
 

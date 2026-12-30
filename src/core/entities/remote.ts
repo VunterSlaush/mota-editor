@@ -7,6 +7,7 @@ import type {
   ToolCallContent,
   ToolCallState,
 } from "./message";
+import type { PlanLimit } from "./planLimits";
 import type { ProviderId } from "./provider";
 import type { TabColorId } from "./tabColor";
 import type { TabStatus } from "./tabStatus";
@@ -112,6 +113,8 @@ export type ComputerMessage =
       readonly accepts?: readonly PhoneRequest[];
       /** The channel its alerts go to (ADR-0032). Left out while they are off. */
       readonly alerts?: string;
+      /** What is left of the subscriptions it uses, as far as it knows. */
+      readonly planLimits?: Readonly<Partial<Record<ProviderId, readonly PlanLimit[]>>>;
     }
   | ChatUpdate
   /** What came of a command. No `refused` means it was carried out. */

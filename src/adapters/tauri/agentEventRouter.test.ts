@@ -16,6 +16,8 @@ const LINK: AgentTurnEvent = {
   url: "https://example.com",
 };
 
+const LIMITS: AgentTurnEvent = { kind: "planLimits", limits: [] };
+
 /** Records which lane each event came out of. */
 function setup() {
   const heard: { turn: string[]; session: string[]; agent: string[] } = {
@@ -55,6 +57,15 @@ describe("AgentEventRouter", () => {
     expect(heard.turn).toEqual([]);
     // Nor may they make an idle tab look as if the agent were talking.
     expect(heard.agent).toEqual([]);
+  });
+
+  it("does not take the state of the plan for the agent speaking up", () => {
+    const { heard, startTurn, send } = setup();
+    send(LIMITS);
+    startTurn();
+    send(LIMITS);
+
+    expect(heard).toEqual({ turn: [], session: ["planLimits", "planLimits"], agent: [] });
   });
 
   it("keeps hearing about subagents after a stop", () => {

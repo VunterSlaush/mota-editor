@@ -12,7 +12,8 @@ import type { Store } from "../state/store";
  * in between — which is where a session is USUALLY born, since warm-up
  * runs long before the first prompt.
  *
- * What outlives any one turn — subagents, links, a rewind — comes here
+ * What outlives any one turn — subagents, links, a rewind, the state of the
+ * user's plan — comes here
  * whether or not one is running.
  */
 export class SessionStatus {
@@ -53,6 +54,14 @@ export class SessionStatus {
         tabId,
         provider: tab.project.provider,
         sessionId: event.providerSessionId,
+      });
+    }
+    if (event.kind === "planLimits") {
+      const { provider } = tab.project;
+      this.store.dispatch({
+        type: "planLimits/reported",
+        provider,
+        limits: event.limits,
       });
     }
     if (event.kind === "subagent") {

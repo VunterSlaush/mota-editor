@@ -16,6 +16,7 @@ mod fs_confine;
 mod git;
 mod history_file;
 mod mcp_probe;
+mod notification_identity;
 mod other_computers;
 mod phone_alerts;
 mod phone_files;
@@ -81,6 +82,7 @@ pub fn run() {
                 .on_navigation(stays_in_app)
                 .build()?;
             let app = app.handle().clone();
+            notification_identity::introduce(&app);
             main.on_window_event(move |event| {
                 if let tauri::WindowEvent::Destroyed = event {
                     other_computers::close_with_main(&app);

@@ -7,6 +7,7 @@ import { Confirm } from "./Confirm";
 import type { Followed } from "./fleet";
 import { foldedIn, keepFolded, summaryOf, toggled } from "./folded";
 import { LinkLine } from "./LinkLine";
+import { PlanLeft } from "./PlanLeft";
 import type { PhoneState } from "./phoneState";
 import { TooOld } from "./TooOld";
 
@@ -139,6 +140,7 @@ function Computer(props: ComputerProps) {
       {(shown === "openProject" || shown === "alerts") && (
         <TooOld computer={computer} to={NEWER_THINGS[shown]} onRead={close} />
       )}
+      {!isFolded && isHeardOf && <PlanLeft planLimits={now.planLimits} />}
       {!isFolded && <Tabs now={now} onOpen={onOpen} />}
     </section>
   );

@@ -76,6 +76,18 @@ describe("PhoneSession", () => {
     await settled();
   });
 
+  it("tells how much is left of the plan when that changes", async () => {
+    const limits = [{ label: "5-hour limit", usedPercent: 38, isGeneral: true }];
+    store.dispatch({ type: "planLimits/reported", provider: "claude", limits });
+    await settled();
+    expect(phone.kinds()).toEqual(["tabs", "tabs"]);
+    expect(phone.heard.at(-1)).toMatchObject({ planLimits: { claude: limits } });
+
+    store.dispatch({ type: "planLimits/reported", provider: "claude", limits });
+    await settled();
+    expect(phone.heard).toHaveLength(2);
+  });
+
   it("starts with the tabs, and says nothing more until one changes", async () => {
     store.dispatch({ type: "settings/changed", patch: { zoomLevel: 2 } });
     await settled();

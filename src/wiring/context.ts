@@ -113,6 +113,7 @@ import {
   UpdateSettings,
 } from "../core/usecases/switchTab";
 import { RecolorTab, RenameTab } from "../core/usecases/tabIdentity";
+import { WaitingAlerts } from "../core/usecases/waitingAlerts";
 import { RemoveWorktree, Worktrees } from "../core/usecases/worktrees";
 
 /**
@@ -183,6 +184,7 @@ export interface AppContext {
   readonly remoteControl: RemoteControl;
   /** What those phones are told while their app is closed (ADR-0032). */
   readonly phoneAlerts: PhoneAlerts;
+  readonly waitingAlerts: WaitingAlerts;
   /** Another window, where this computer is the remote (ADR-0031). */
   readonly openOtherComputers: () => Promise<void>;
   readonly discoverModels: DiscoverModels;
@@ -424,6 +426,7 @@ export function createAppContext(): AppContext {
       updateSettings,
     ),
     phoneAlerts,
+    waitingAlerts: new WaitingAlerts(store, notifications),
     providerProbe,
     mcpProbe,
     filePicker,

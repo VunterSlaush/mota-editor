@@ -406,6 +406,7 @@ export function App({ context }: { context: AppContext }) {
           tab={tab}
           tabs={state.tabs}
           autoCompactThreshold={state.settings.autoCompactThreshold}
+          planLimits={state.planLimits[tab.project.provider]}
           defaultModel={state.settings.defaultModel[tab.project.provider] ?? ""}
           defaultEffort={state.settings.defaultEffort[tab.project.provider] ?? ""}
           cachedChanges={gitChangesCache.current.get(tab.project.id) ?? null}
@@ -562,6 +563,7 @@ export function App({ context }: { context: AppContext }) {
           probeProvider={probeProvider}
           signInProvider={signInProvider}
           loadInsights={context.loadInsights}
+          planLimits={state.planLimits}
           tabs={state.tabs}
           activeTab={tab}
           mcpProbe={context.mcpProbe}

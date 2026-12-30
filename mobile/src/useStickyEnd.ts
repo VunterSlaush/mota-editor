@@ -4,17 +4,24 @@ import { EndFollower } from "./endFollower";
 /** Without a scroll event for this long, the list has come to rest. */
 const REST_MS = 150;
 
+interface Options {
+  /** Whatever makes the list longer. */
+  readonly changes: readonly unknown[];
+  /** The reader is being shown a place in it. */
+  readonly isSearched: boolean;
+}
+
 /** Keeps a list at its end, unless the reader has scrolled away or has a
- *  finger on it. `changes` is whatever makes the list longer. */
-export function useStickyEnd(changes: readonly unknown[]) {
+ *  finger on it. */
+export function useStickyEnd({ changes, isSearched }: Options) {
   const list = useRef<HTMLDivElement>(null);
   const follower = useRef(new EndFollower());
   const rest = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const moveToEnd = useCallback(() => {
-    if (!list.current || !follower.current.mayMove) return;
+    if (!list.current || isSearched || !follower.current.mayMove) return;
     list.current.scrollTop = list.current.scrollHeight;
-  }, []);
+  }, [isSearched]);
   useLayoutEffect(moveToEnd, changes);
   // The keyboard and a growing text box make the list lower.
   useEffect(() => {

@@ -15,6 +15,7 @@ import {
 import { type CommandSequence, withSequences } from "../../core/entities/commandSequence";
 import type { ChatMessage } from "../../core/entities/message";
 import type { ModelCatalog } from "../../core/entities/modelCatalog";
+import type { PlanLimit } from "../../core/entities/planLimits";
 import type { ProviderId } from "../../core/entities/provider";
 import { providerById } from "../../core/entities/provider";
 import type { SubtaskScope } from "../../core/entities/subtask";
@@ -153,6 +154,7 @@ interface Props {
   tabs: readonly TabState[];
   /** Fraction of the context window at which auto-compact kicks in. */
   autoCompactThreshold: number;
+  planLimits: readonly PlanLimit[] | undefined;
   /** The app's default model/effort for this tab's provider, so the
    *  composer's pickers can name what "default" gets. Empty = provider's own. */
   defaultModel: string;
@@ -295,6 +297,7 @@ function Chat({
   tab,
   tabs,
   autoCompactThreshold,
+  planLimits,
   defaultModel,
   defaultEffort,
   cachedChanges,
@@ -903,6 +906,7 @@ function Chat({
             usage={tab.usage}
             cost={tab.cost}
             autoCompactThreshold={autoCompactThreshold}
+            planLimits={planLimits}
             onSend={onSend}
             onCancel={onCancel}
             onPickFiles={onPickFiles}

@@ -777,9 +777,6 @@ export class SendPrompt {
           tabId,
           message: questionMessage(event.message, event.requestId, event.questions),
         });
-        // The agent is now blocked on a person, so get their eyes on it
-        // even if they have wandered to another tab.
-        this.requestAttention(tabId);
         break;
 
       case "commands":

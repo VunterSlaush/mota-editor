@@ -35,6 +35,15 @@ interface WireEvent {
         size: number;
         cost: { amount: number; currency: string } | null;
       }
+    | {
+        type: "planLimitsUpdated";
+        limits: {
+          label: string;
+          usedPercent: number;
+          resetsAt: string | null;
+          isGeneral: boolean;
+        }[];
+      }
     | { type: "cursorUpdated"; cursorId: string; rewindable: boolean }
     | { type: "sessionRewound"; cursorId: string }
     | {
@@ -352,6 +361,14 @@ function toDomainEvent(wire: WireEvent["event"]): AgentTurnEvent {
         used: wire.used,
         size: wire.size,
         cost: wire.cost ?? undefined,
+      };
+    case "planLimitsUpdated":
+      return {
+        kind: "planLimits",
+        limits: wire.limits.map((limit) => ({
+          ...limit,
+          resetsAt: limit.resetsAt ?? undefined,
+        })),
       };
     case "cursorUpdated":
       return { kind: "cursor", cursorId: wire.cursorId, rewindable: wire.rewindable };
